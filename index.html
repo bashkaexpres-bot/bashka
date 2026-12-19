@@ -616,6 +616,7 @@ select.form-input{appearance:none}
       <button class="sidebar-item" id="nav-activity" onclick="showDash(&#39;activity&#39;,this)" style="display:none">📜 Activity Log</button>
       <div class="sidebar-section-label">System</div>
       <button class="sidebar-item" onclick="openModal(&#39;modal-change-password&#39;)">🔑 Change Password</button>
+      <button class="sidebar-item" id="mfa-nav-btn" style="display:none" onclick="openMfaSetup()">🔐 2-Step Login</button>
       <button class="sidebar-item" onclick="doLogout()">🚪 Sign Out</button>
       <div class="sidebar-footer"><div style="font-weight:600;font-size:13px;color:var(--text2);margin-bottom:2px" id="sidebar-user">Admin</div><div style="font-family:var(--mono);font-size:10px">Eagan, MN</div></div>
     </div>
@@ -1053,6 +1054,34 @@ select.form-input{appearance:none}
     </div>
   </div>
 </div>
+<div class="login-screen" id="mfa-screen" style="display:none">
+  <div class="login-box">
+    <div class="login-logo"><div class="login-badge">BE</div>Bashka Express</div>
+    <div><div class="login-title">Enter your code</div><div class="login-sub">Open your authenticator app and type the 6-digit code for Bashka Express</div></div>
+    <div class="login-err" id="mfa-err"></div>
+    <div class="form-group"><div class="form-label">6-digit code</div><input class="form-input" id="mfa-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123456"></div>
+    <button class="btn-gold" id="mfa-btn" onclick="mfaSubmit()">Verify</button>
+    <div style="text-align:center;margin-top:12px"><a href="#" onclick="mfaCancel();return false;" style="color:#9ca3af;font-size:13px">Back to sign in</a></div>
+  </div>
+</div>
+<div class="modal-overlay" id="modal-mfa-setup">
+  <div class="modal">
+    <div class="modal-title">2-Step Login</div>
+    <div class="login-err" id="mfa-setup-err"></div>
+    <div id="mfa-setup-off">
+      <div style="font-size:13px;color:#9ca3af;line-height:1.6">1. Install an authenticator app on your phone (Google Authenticator, Microsoft Authenticator or Authy).<br>2. In the app, add an account and scan this code.<br>3. Type the 6-digit code the app shows, then tap Turn On.</div>
+      <div style="text-align:center;margin:14px 0"><img id="mfa-qr" alt="QR code" style="width:180px;height:180px;background:#fff;padding:8px;border-radius:8px"></div>
+      <div style="font-size:12px;color:#9ca3af;text-align:center;word-break:break-all">Cannot scan? Type this key into the app: <span id="mfa-secret" style="font-family:monospace;color:#e5e7eb"></span></div>
+      <div class="form-group"><div class="form-label">6-digit code</div><input class="form-input" id="mfa-setup-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123456"></div>
+    </div>
+    <div id="mfa-setup-on" style="display:none;font-size:13px;color:#9ca3af;line-height:1.6">2-Step Login is <b style="color:#4ade80">ON</b> for your account. After your password you will be asked for a code from your authenticator app.<br><br>Keep your phone and app safe. If you lose them, the owner can remove 2-Step Login for you in the Supabase dashboard (Authentication, Users).</div>
+    <div class="modal-footer">
+      <button class="btn-cancel" onclick="closeModal('modal-mfa-setup')">Close</button>
+      <button class="btn-save" id="mfa-setup-btn" onclick="mfaConfirmSetup()">Turn On</button>
+      <button class="btn-cancel" id="mfa-off-btn" style="display:none" onclick="mfaTurnOff()">Turn Off</button>
+    </div>
+  </div>
+</div>
 <div class="modal-overlay" id="modal-team">
   <div class="modal">
     <div class="modal-title">Invite Teammate</div>
@@ -1088,8 +1117,92 @@ const GOOGLE_MAPS_API_KEY='AIzaSyAjAFQFOs7IDsLWZm-WOAvUZ_qnbXUo90U';
 function loadGoogleMapsScript(){if(window.google&&window.google.maps)return Promise.resolve();if(googleMapsLoadPromise)return googleMapsLoadPromise;googleMapsLoadPromise=new Promise((resolve,reject)=>{const s=document.createElement('script');s.src='https://maps.googleapis.com/maps/api/js?key='+GOOGLE_MAPS_API_KEY;s.async=true;s.onload=()=>resolve();s.onerror=()=>reject(new Error('Failed to load Google Maps'));document.head.appendChild(s);});return googleMapsLoadPromise;}
 sb.auth.onAuthStateChange((event,session)=>{if(event==='PASSWORD_RECOVERY'){inRecovery=true;document.getElementById('login-screen').style.display='none';document.getElementById('sys-bar').style.display='none';document.getElementById('screen-site').style.display='none';document.getElementById('screen-dash').style.display='none';document.getElementById('recovery-screen').style.display='flex';}else if((event==='SIGNED_IN'||event==='TOKEN_REFRESHED')&&currentUser&&session?.user&&session.user.id!==currentUser.id){location.reload();}else if(event==='SIGNED_OUT'&&currentUser){location.reload();}});
 function toast(msg,type='success'){const t=document.getElementById('toast');t.textContent=msg;t.className='toast show '+type;setTimeout(()=>t.className='toast',3000);}
-function togglePwVis(id,btn){const el=document.getElementById(id);if(el.type==='password'){el.type='text';btn.textContent='🙈';}else{el.type='password';btn.textContent='👁';}}window.togglePwVis=togglePwVis;async function doLogin(){const email=document.getElementById('login-email').value.trim();const pass=document.getElementById('login-pass').value;const btn=document.getElementById('login-btn');const err=document.getElementById('login-err');err.style.display='none';btn.disabled=true;btn.textContent='Signing in...';const{data,error}=await sb.auth.signInWithPassword({email,password:pass});if(error){err.textContent=error.message;err.style.display='block';btn.disabled=false;btn.textContent='Sign In';}else{onLogin(data.user);}}
-async function onLogin(user){currentUser=user;document.getElementById('login-screen').style.display='none';document.getElementById('recovery-screen').style.display='none';document.getElementById('sys-bar').style.display='flex';document.getElementById('user-email-display').textContent=user.email.split('@')[0];document.getElementById('sidebar-user').textContent=user.email.split('@')[0];const{data:profile}=await sb.from('profiles').select('role,full_name').eq('id',user.id).maybeSingle();myRole=profile?.role||null;if(!['admin','dispatcher'].includes(myRole)){currentUser=null;await sb.auth.signOut();document.getElementById('sys-bar').style.display='none';document.getElementById('login-screen').style.display='flex';const le=document.getElementById('login-err');le.textContent='Access denied: this portal is for admins and dispatchers only. Drivers, please use the driver app.';le.style.display='block';const lb=document.getElementById('login-btn');if(lb){lb.disabled=false;lb.textContent='Sign In';}return;}if(profile?.full_name){document.getElementById('sidebar-user').textContent=profile.full_name;}applyRoleUI();loadMyRights();showScreen('dash');refreshAll();refreshComplianceBadge();inspStart();initMarquee();loadSiteStats();const fab=document.getElementById('ai-chat-fab');if(fab)fab.style.display='flex';}
+function togglePwVis(id,btn){const el=document.getElementById(id);if(el.type==='password'){el.type='text';btn.textContent='🙈';}else{el.type='password';btn.textContent='👁';}}window.togglePwVis=togglePwVis;async function doLogin(){const email=document.getElementById('login-email').value.trim();const pass=document.getElementById('login-pass').value;const btn=document.getElementById('login-btn');const err=document.getElementById('login-err');err.style.display='none';btn.disabled=true;btn.textContent='Signing in...';const{data,error}=await sb.auth.signInWithPassword({email,password:pass});if(error){err.textContent=error.message;err.style.display='block';btn.disabled=false;btn.textContent='Sign In';}else{postPassword(data.user);}}
+/* ===== 2-step login (authenticator app). Admins turn it on in the sidebar; once on, a code is asked after the password. ===== */
+let _mfaFactorId=null,_mfaEnrollId=null;
+function _mfaErr(id,msg){const e=document.getElementById(id);if(!e)return;e.textContent=msg||'';e.style.display=msg?'block':'none';}
+function _resetLoginBtn(){const lb=document.getElementById('login-btn');if(lb){lb.disabled=false;lb.textContent='Sign In';}}
+async function mfaNeeded(){try{const{data,error}=await sb.auth.mfa.getAuthenticatorAssuranceLevel();if(error||!data)return false;return data.nextLevel==='aal2'&&data.currentLevel!=='aal2';}catch(e){return false;}}
+async function postPassword(user){
+  if(await mfaNeeded()){
+    if(await mfaShowChallenge())return;
+    await sb.auth.signOut();
+    const le=document.getElementById('login-err');le.textContent='Could not start the 2-step check. Please sign in again.';le.style.display='block';_resetLoginBtn();
+    return;
+  }
+  onLogin(user);
+}
+async function mfaShowChallenge(){
+  try{const{data,error}=await sb.auth.mfa.listFactors();const f=!error&&data&&(data.totp||[]).find(x=>x.status==='verified');if(!f)return false;_mfaFactorId=f.id;}catch(e){return false;}
+  document.getElementById('login-screen').style.display='none';
+  const rs=document.getElementById('recovery-screen');if(rs)rs.style.display='none';
+  document.getElementById('mfa-screen').style.display='flex';
+  _mfaErr('mfa-err','');const c=document.getElementById('mfa-code');c.value='';setTimeout(()=>c.focus(),50);
+  _resetLoginBtn();
+  return true;
+}
+async function mfaSubmit(){
+  const code=document.getElementById('mfa-code').value.replace(/\s/g,'');const btn=document.getElementById('mfa-btn');
+  if(!/^\d{6}$/.test(code)){_mfaErr('mfa-err','Type the 6 digits from your authenticator app.');return;}
+  btn.disabled=true;btn.textContent='Checking...';_mfaErr('mfa-err','');
+  try{
+    const ch=await sb.auth.mfa.challenge({factorId:_mfaFactorId});if(ch.error)throw ch.error;
+    const v=await sb.auth.mfa.verify({factorId:_mfaFactorId,challengeId:ch.data.id,code});if(v.error)throw v.error;
+    const{data:{session}}=await sb.auth.getSession();
+    if(!session||!session.user)throw new Error('no session');
+    document.getElementById('mfa-screen').style.display='none';
+    btn.disabled=false;btn.textContent='Verify';
+    onLogin(session.user);
+  }catch(e){_mfaErr('mfa-err','That code did not work. Use the newest code from your app.');btn.disabled=false;btn.textContent='Verify';}
+}
+async function mfaCancel(){
+  try{await sb.auth.signOut();}catch(e){}
+  currentUser=null;
+  document.getElementById('mfa-screen').style.display='none';
+  document.getElementById('login-screen').style.display='flex';
+  _resetLoginBtn();
+}
+function mfaShowNav(){const b=document.getElementById('mfa-nav-btn');if(b)b.style.display=(myRole==='admin')?'':'none';}
+async function openMfaSetup(){
+  openModal('modal-mfa-setup');
+  _mfaErr('mfa-setup-err','');
+  const off=document.getElementById('mfa-setup-off'),on=document.getElementById('mfa-setup-on'),sb1=document.getElementById('mfa-setup-btn'),sb2=document.getElementById('mfa-off-btn');
+  document.getElementById('mfa-setup-code').value='';
+  try{
+    const{data:fl,error:le}=await sb.auth.mfa.listFactors();if(le)throw le;
+    const ver=(fl.totp||[]).find(x=>x.status==='verified');
+    if(ver){_mfaFactorId=ver.id;off.style.display='none';on.style.display='block';sb1.style.display='none';sb2.style.display='';return;}
+    for(const f of (fl.all||[]).filter(x=>x.factor_type==='totp'&&x.status!=='verified')){try{await sb.auth.mfa.unenroll({factorId:f.id});}catch(e){}}
+    const{data,error}=await sb.auth.mfa.enroll({factorType:'totp',friendlyName:'Bashka '+Date.now()});if(error)throw error;
+    _mfaEnrollId=data.id;
+    document.getElementById('mfa-qr').src=data.totp.qr_code;
+    document.getElementById('mfa-secret').textContent=data.totp.secret;
+    off.style.display='block';on.style.display='none';sb1.style.display='';sb2.style.display='none';
+  }catch(e){_mfaErr('mfa-setup-err','Could not start setup: '+(e&&e.message?e.message:'try again')+'. If this keeps happening, check that authenticator (TOTP) is enabled in Supabase, Authentication, Multi-factor.');}
+}
+async function mfaConfirmSetup(){
+  const code=document.getElementById('mfa-setup-code').value.replace(/\s/g,'');
+  if(!/^\d{6}$/.test(code)){_mfaErr('mfa-setup-err','Type the 6 digits from your authenticator app.');return;}
+  const btn=document.getElementById('mfa-setup-btn');btn.disabled=true;btn.textContent='Checking...';_mfaErr('mfa-setup-err','');
+  try{
+    const ch=await sb.auth.mfa.challenge({factorId:_mfaEnrollId});if(ch.error)throw ch.error;
+    const v=await sb.auth.mfa.verify({factorId:_mfaEnrollId,challengeId:ch.data.id,code});if(v.error)throw v.error;
+    _mfaFactorId=_mfaEnrollId;
+    toast('2-Step Login is on');
+    openMfaSetup();
+  }catch(e){_mfaErr('mfa-setup-err','That code did not work. Use the newest code from your app.');}
+  btn.disabled=false;btn.textContent='Turn On';
+}
+async function mfaTurnOff(){
+  if(!confirm('Turn off 2-Step Login for your account?'))return;
+  try{
+    const{error}=await sb.auth.mfa.unenroll({factorId:_mfaFactorId});if(error)throw error;
+    toast('2-Step Login is off');
+    openMfaSetup();
+  }catch(e){_mfaErr('mfa-setup-err','Could not turn it off: '+(e&&e.message?e.message:'sign out and sign in with your code first, then try again'));}
+}
+document.addEventListener('keydown',function(e){if(e.key==='Enter'){const m=document.getElementById('mfa-screen');if(m&&m.style.display==='flex'){e.preventDefault();mfaSubmit();}}});
+async function onLogin(user){currentUser=user;document.getElementById('login-screen').style.display='none';document.getElementById('recovery-screen').style.display='none';document.getElementById('sys-bar').style.display='flex';document.getElementById('user-email-display').textContent=user.email.split('@')[0];document.getElementById('sidebar-user').textContent=user.email.split('@')[0];const{data:profile}=await sb.from('profiles').select('role,full_name').eq('id',user.id).maybeSingle();myRole=profile?.role||null;if(!['admin','dispatcher'].includes(myRole)){currentUser=null;await sb.auth.signOut();document.getElementById('sys-bar').style.display='none';document.getElementById('login-screen').style.display='flex';const le=document.getElementById('login-err');le.textContent='Access denied: this portal is for admins and dispatchers only. Drivers, please use the driver app.';le.style.display='block';const lb=document.getElementById('login-btn');if(lb){lb.disabled=false;lb.textContent='Sign In';}return;}if(profile?.full_name){document.getElementById('sidebar-user').textContent=profile.full_name;}applyRoleUI();mfaShowNav();loadMyRights();showScreen('dash');refreshAll();refreshComplianceBadge();inspStart();initMarquee();loadSiteStats();const fab=document.getElementById('ai-chat-fab');if(fab)fab.style.display='flex';}
 window.canDeleteData=false;window.canActivity=false;window.canExtraWork=false;window.isSuperUser=false;
 function applyRightsUI(){var n=document.getElementById('nav-activity');if(n)n.style.display=window.canActivity?'':'none';var d=document.getElementById('nav-dot');if(d)d.style.display=(window.isSuperUser===true||window.canDot===true)?'':'none';var rp=document.getElementById('nav-reports');if(rp)rp.style.display=(window.isSuperUser===true||window.canReports===true)?'':'none';}
 function loadMyRights(){
@@ -1435,7 +1548,7 @@ async function loadPaySummary(){const period=payPayPeriod();const thisYear=new D
 window.loadPaySummary=loadPaySummary;
 document.getElementById('login-pass').addEventListener('keydown',e=>{if(e.key==='Enter')doLogin();});
 document.getElementById('recovery-pass2').addEventListener('keydown',e=>{if(e.key==='Enter')doSetNewPassword();});
-(async()=>{const{data:{session}}=await sb.auth.getSession();if(session?.user && !inRecovery){onLogin(session.user);}})();
+(async()=>{const{data:{session}}=await sb.auth.getSession();if(session?.user && !inRecovery){postPassword(session.user);}})();
 
 /* ===== Voice input for the AI Dispatch Assistant (shared Web Speech API; any data change
    still requires an on-screen confirm click before it's applied) ===== */
