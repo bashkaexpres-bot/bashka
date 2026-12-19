@@ -2,6 +2,7 @@
 const { httpErr, sb, sameSecret, handler } = require('./_invoice');
 const C = require('../driver-compliance-core.js');
 const FC = require('../fuel-core.js');
+const IV = require('../invoice-core.js');
 
 // Daily "needs your attention" email: driver compliance + fuel checker (more sections get added here as features are built).
 // Daily driver compliance reminder. Called by a Google script (tools/driver-reminders.gs) that emails the result.
@@ -16,6 +17,21 @@ async function rows(table, extra) {
 
 function group(rowsArr, key) { const m = {}; rowsArr.forEach((x) => { (m[x[key]] = m[x[key]] || []).push(x); }); return m; }
 
+
+// Invoices section: late customer payments, payments due soon, weekly invoices not made yet, statements not checked.
+function invoiceItems(rows, now) {
+  const out = [], today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  rows.forEach((r) => {
+    const p = IV.payment(r, today);
+    const wk = IV.money(r.total) + ' for ' + r.period_start + ' to ' + r.period_end;
+    if (p.state === 'late') out.push({ driver: 'Invoices', area: 'Invoices', label: 'Payment is late: ' + IV.money(r.total), status: 'bad', detail: p.label + ' - ' + wk + '. Ask Best Link when it pays.', due: null });
+    else if (p.state === 'due' && p.days >= -3) out.push({ driver: 'Invoices', area: 'Invoices', label: 'Payment due ' + (p.days === 0 ? 'today' : 'in ' + -p.days + ' day' + (p.days === -1 ? '' : 's')) + ': ' + IV.money(r.total), status: 'warn', detail: wk + '. Check your bank.', due: null });
+    if (r.statement && r.statement.review && r.statement.review.bad) out.push({ driver: 'Invoices', area: 'Invoices', label: r.statement.review.bad + ' thing(s) to check on their statement', status: 'warn', detail: 'Week ' + r.period_start + '. Open Invoices > Invoices.', due: null });
+  });
+  const mw = IV.missingWeeks(rows, today);
+  if (mw.length) out.push({ driver: 'Invoices', area: 'Invoices', label: mw.length + ' weekly invoice' + (mw.length === 1 ? '' : 's') + ' not made yet', status: 'warn', detail: 'Weeks of ' + mw.join(', ') + '. Make them in Invoices > New weekly invoice.', due: null });
+  return out;
+}
 
 // Fuel section: flags from the last 7 days of the latest Mudflap upload that you have not marked as checked.
 function money(n) { return '$' + Math.round(n).toLocaleString('en-US'); }
@@ -70,7 +86,9 @@ async function digest(now) {
   const inbox = waiting ? [{ driver: 'Company', label: 'Test results from email waiting for you', status: 'bad', detail: waiting + ' to confirm in Driver Compliance > Test Results', due: null }] : [];
   let fuel = [];
   try { const f = await sb('/rest/v1/fuel_tx?select=*&order=visit_at.desc&limit=3000'); if (f.ok) fuel = fuelItems(await f.json(), now); } catch (e) { /* fuel table not created yet */ }
-  return { items: list.concat(company, inbox, fuel), unset: unset.map((d) => d.full_name) };
+  let inv = [];
+  try { const f = await sb('/rest/v1/customer_invoices?select=period_start,period_end,total,paid_on,expected_pay,statement&order=period_start.desc&limit=60'); if (f.ok) inv = invoiceItems(await f.json(), now); } catch (e) { /* invoice table not created yet */ }
+  return { items: list.concat(company, inbox, fuel, inv), unset: unset.map((d) => d.full_name) };
 }
 
 // Items worth emailing: anything red, plus orange items on a few set countdown days so you are not nagged every morning.
@@ -91,7 +109,7 @@ function compose(items, unset) {
   lines.push(red.length ? 'These need action now:' : 'Nothing is overdue. These are coming up:');
   const tag = (i) => (i.status === 'bad' ? '[ACTION] ' : '[SOON]   ');
   const sortItems = (a, b) => (a.status === b.status ? 0 : a.status === 'bad' ? -1 : 1);
-  const fuel = items.filter((i) => i.area === 'Fuel'), drv = items.filter((i) => i.area !== 'Fuel');
+  const fuel = items.filter((i) => i.area === 'Fuel'), invs = items.filter((i) => i.area === 'Invoices'), drv = items.filter((i) => i.area !== 'Fuel' && i.area !== 'Invoices');
   const byName = {}; drv.forEach((i) => { (byName[i.driver] = byName[i.driver] || []).push(i); });
   if (drv.length) { lines.push(''); lines.push('=== DRIVERS ==='); }
   Object.keys(byName).sort().forEach((n) => {
@@ -101,6 +119,7 @@ function compose(items, unset) {
   });
   if (unset.length) { lines.push(''); lines.push('Not set up yet (CDL or no CDL?): ' + unset.join(', ')); }
   if (fuel.length) { lines.push(''); lines.push('=== FUEL (Mudflap) ==='); fuel.sort(sortItems).forEach((i) => lines.push('  ' + tag(i) + i.label + ' - ' + i.detail)); }
+  if (invs.length) { lines.push(''); lines.push('=== INVOICES (Best Link) ==='); invs.sort(sortItems).forEach((i) => lines.push('  ' + tag(i) + i.label + ' - ' + i.detail)); }
   lines.push(''); lines.push('Open the portal: ' + PORTAL);
   return { subject, text: lines.join('\n') };
 }
@@ -120,4 +139,4 @@ module.exports = handler(async (req, res) => {
   res.status(200).json(out);
 });
 
-module.exports._test = { worthSending, compose, digest, fuelItems };
+module.exports._test = { worthSending, compose, digest, fuelItems, invoiceItems };
