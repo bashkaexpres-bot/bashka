@@ -1,7 +1,9 @@
 'use strict';
 const { httpErr, sb, sameSecret, handler } = require('./_invoice');
 const C = require('../driver-compliance-core.js');
+const FC = require('../fuel-core.js');
 
+// Daily "needs your attention" email: driver compliance + fuel checker (more sections get added here as features are built).
 // Daily driver compliance reminder. Called by a Google script (tools/driver-reminders.gs) that emails the result.
 // Returns what is missing, overdue or about to expire. Sends nothing by itself. Read-only.
 const PORTAL = 'https://bashka-three.vercel.app';
@@ -13,6 +15,34 @@ async function rows(table, extra) {
 }
 
 function group(rowsArr, key) { const m = {}; rowsArr.forEach((x) => { (m[x[key]] = m[x[key]] || []).push(x); }); return m; }
+
+
+// Fuel section: flags from the last 7 days of the latest Mudflap upload that you have not marked as checked.
+function money(n) { return '$' + Math.round(n).toLocaleString('en-US'); }
+function fuelItems(rowsDb, now) {
+  if (!rowsDb.length) return [];
+  const txs = rowsDb.map((r) => ({ tx_id: r.tx_id, visit_at: r.visit_at || '', day: r.day || String(r.visit_at || '').slice(0, 10), hour: String(r.visit_at || '').slice(11, 16), status: r.status || 'Posted', last4: r.last4 || '', card_name: r.card_name || '', vehicle: r.vehicle || '', stop: r.stop || '', city: r.city || '', state: r.state || '', product: r.product || '', gallons: +r.gallons || 0, price: +r.price || 0, retail: +r.retail || 0, fuel_amount: +r.fuel_amount || 0, non_fuel: +r.non_fuel || 0, paid: +r.paid || 0, savings: +r.savings || 0, network: r.network || '', checked_at: r.checked_at }));
+  let last = ''; txs.forEach((r) => { if (r.day > last) last = r.day; });
+  const out = [];
+  const age = C.diffDays(C.parse(last), now);
+  if (age > 8) out.push({ driver: 'Fuel', area: 'Fuel', label: 'Fuel report is out of date', status: 'warn', detail: 'Last Mudflap upload covers up to ' + C.us(C.parse(last)) + ' (' + age + ' days ago). Upload the new CSV in Fuel Checker.', due: null });
+  const lp = C.parse(last), from = C.iso(C.addDays(lp, -6));
+  const a = FC.analyze(txs.filter((r) => r.day >= from));
+  const open = a.flags.filter((f) => f.level !== 'info' && !f.row.checked_at);
+  const names = (list) => { const m = {}; list.forEach((f) => { const k = f.row.vehicle || f.row.card_name || ('card ' + f.row.last4); m[k] = (m[k] || 0) + 1; }); return Object.keys(m).sort((x, y) => m[y] - m[x]).slice(0, 4).map((k) => k + (m[k] > 1 ? ' x' + m[k] : '')).join(', '); };
+  const of = (t) => open.filter((f) => f.type === t);
+  const add = (t, status, label, detail) => { const l = of(t); if (l.length) out.push({ driver: 'Fuel', area: 'Fuel', label: label(l), status, detail: detail(l), due: null }); };
+  const sum = (l, f) => l.reduce((s, x) => s + f(x), 0);
+  add('non_diesel', 'bad', (l) => 'Not diesel: ' + l.length + ' fill' + (l.length === 1 ? '' : 's') + ', ' + money(sum(l, (f) => f.row.paid)), (l) => names(l));
+  add('big_fill', 'bad', (l) => 'Fill over the tank limit: ' + l.length, (l) => names(l));
+  add('double_fill', 'bad', (l) => 'Two fills within hours on one card: ' + l.length, (l) => names(l));
+  add('out_of_network', 'bad', (l) => 'Out of network: ' + l.length + ' fill' + (l.length === 1 ? '' : 's') + ', about ' + money(sum(l, (f) => f.extra || 0)) + ' extra', (l) => names(l));
+  add('premium_diesel', 'warn', (l) => 'Premium diesel: ' + l.length + ' fill' + (l.length === 1 ? '' : 's'), (l) => names(l));
+  add('no_truck', 'warn', (l) => 'Fuel bought on a card with no truck: ' + l.length, (l) => names(l));
+  add('tiny_fill', 'warn', (l) => 'Very small fill: ' + l.length, (l) => names(l));
+  out.forEach((i) => { if (i.label.indexOf('out of date') < 0) i.detail += ' (review in Fuel Checker)'; });
+  return out;
+}
 
 async function digest(now) {
   const [drivers, dqf, files, mvrs, queries, tests, viol, prog] = await Promise.all([
@@ -38,7 +68,9 @@ async function digest(now) {
   let waiting = 0;
   try { const w = await sb('/rest/v1/da_inbox?select=id&status=in.(new,needs_look)'); if (w.ok) waiting = (await w.json()).length; } catch (e) { /* table not created yet */ }
   const inbox = waiting ? [{ driver: 'Company', label: 'Test results from email waiting for you', status: 'bad', detail: waiting + ' to confirm in Driver Compliance > Test Results', due: null }] : [];
-  return { items: list.concat(company, inbox), unset: unset.map((d) => d.full_name) };
+  let fuel = [];
+  try { const f = await sb('/rest/v1/fuel_tx?select=*&order=visit_at.desc&limit=3000'); if (f.ok) fuel = fuelItems(await f.json(), now); } catch (e) { /* fuel table not created yet */ }
+  return { items: list.concat(company, inbox, fuel), unset: unset.map((d) => d.full_name) };
 }
 
 // Items worth emailing: anything red, plus orange items on a few set countdown days so you are not nagged every morning.
@@ -54,17 +86,22 @@ function worthSending(items, now) {
 
 function compose(items, unset) {
   const red = items.filter((i) => i.status === 'bad'), org = items.filter((i) => i.status === 'warn');
-  const subject = 'Driver compliance: ' + red.length + ' need action' + (org.length ? ', ' + org.length + ' coming up' : '');
-  const byName = {}; items.forEach((i) => { (byName[i.driver] = byName[i.driver] || []).push(i); });
+  const subject = 'Bashka Express: ' + red.length + ' need action' + (org.length ? ', ' + org.length + ' coming up' : '');
   const lines = [];
   lines.push(red.length ? 'These need action now:' : 'Nothing is overdue. These are coming up:');
+  const tag = (i) => (i.status === 'bad' ? '[ACTION] ' : '[SOON]   ');
+  const sortItems = (a, b) => (a.status === b.status ? 0 : a.status === 'bad' ? -1 : 1);
+  const fuel = items.filter((i) => i.area === 'Fuel'), drv = items.filter((i) => i.area !== 'Fuel');
+  const byName = {}; drv.forEach((i) => { (byName[i.driver] = byName[i.driver] || []).push(i); });
+  if (drv.length) { lines.push(''); lines.push('=== DRIVERS ==='); }
   Object.keys(byName).sort().forEach((n) => {
     lines.push('');
     lines.push(n);
-    byName[n].sort((a, b) => (a.status === b.status ? 0 : a.status === 'bad' ? -1 : 1)).forEach((i) => lines.push('  ' + (i.status === 'bad' ? '[ACTION] ' : '[SOON]   ') + i.label + ': ' + i.detail));
+    byName[n].sort(sortItems).forEach((i) => lines.push('  ' + tag(i) + i.label + ': ' + i.detail));
   });
   if (unset.length) { lines.push(''); lines.push('Not set up yet (CDL or no CDL?): ' + unset.join(', ')); }
-  lines.push(''); lines.push('Open the portal > Driver Compliance: ' + PORTAL);
+  if (fuel.length) { lines.push(''); lines.push('=== FUEL (Mudflap) ==='); fuel.sort(sortItems).forEach((i) => lines.push('  ' + tag(i) + i.label + ' - ' + i.detail)); }
+  lines.push(''); lines.push('Open the portal: ' + PORTAL);
   return { subject, text: lines.join('\n') };
 }
 
@@ -83,4 +120,4 @@ module.exports = handler(async (req, res) => {
   res.status(200).json(out);
 });
 
-module.exports._test = { worthSending, compose, digest };
+module.exports._test = { worthSending, compose, digest, fuelItems };
