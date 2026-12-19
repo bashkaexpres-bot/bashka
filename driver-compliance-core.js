@@ -204,9 +204,10 @@
   // Random testing tracker for one calendar year (382.305): 50% drug / 10% alcohol of the average number of driver positions
   function randomStats(drivers, dqfMap, tests, year, now) {
     now = now || today();
-    var y0 = new Date(year, 0, 1), y1 = new Date(year, 11, 31), daysInYear = diffDays(y0, y1) + 1, poolDays = 0, active = 0;
+    var y0 = new Date(year, 0, 1), y1 = new Date(year, 11, 31), daysInYear = diffDays(y0, y1) + 1, poolDays = 0, active = 0, unset = 0;
     drivers.forEach(function (d) {
-      var q = dqfMap[d.id] || {};
+      var q = dqfMap[d.id];
+      if (!q) { if (!d.status || d.status === 'active') unset++; return; }
       if (q.cdl_holder === false) return;
       var from = parse(q.pool_from) || parse(q.hire_date) || y0, to = parse(q.pool_to) || parse(q.terminated_on) || y1;
       if (!parse(q.terminated_on) && !parse(q.pool_to) && d.status && d.status !== 'active') return;
@@ -227,7 +228,7 @@
     }
     var dr = count('drug'), al = count('alcohol');
     function pack(rate, c) { var req = avg * rate; return { required: Math.ceil(req - 1e-9), exact: req, done: c.total, expected: req * elapsed, byQuarter: c.byQuarter, behind: c.total + 0.5 < req * elapsed }; }
-    return { year: year, avgPool: avg, activePool: active, drug: pack(RATES.drug, dr), alcohol: pack(RATES.alcohol, al), rates: RATES };
+    return { year: year, unset: unset, avgPool: avg, activePool: active, drug: pack(RATES.drug, dr), alcohol: pack(RATES.alcohol, al), rates: RATES };
   }
 
   // How long a stored document must be kept (mirrors the database guard). Returns { date: Date|null, why: string }
