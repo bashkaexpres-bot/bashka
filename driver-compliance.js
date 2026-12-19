@@ -63,6 +63,33 @@
   function dot(st) { var c = st === 'ok' ? '#2f9e5a' : st === 'warn' ? '#e8a020' : st === 'bad' ? '#d64545' : '#8a8f98'; return '<span class="dq-dot" style="background:' + c + '"></span>'; }
   function btn(label, js, cls) { return '<button class="' + (cls || 'action-btn-neutral') + ' action-btn-sm" onclick="' + js + '">' + label + '</button>'; }
 
+  function clearBanner(e, d) {
+    var c = e.clearance; if (!c || e.ended) return '';
+    var col = c.color === 'ok' ? '#2f9e5a' : '#d64545', h;
+    var list = function (a) { return '<ul style="margin:6px 0 0 18px;padding:0;font-size:13px">' + a.map(function (i) { return '<li><b>' + esc(i.label) + '</b>: ' + esc(i.detail) + '</li>'; }).join('') + '</ul>'; };
+    h = '<div style="border:2px solid ' + col + ';border-radius:10px;padding:12px 14px;margin:14px 0 0"><div style="font-size:18px;font-weight:800;color:' + col + '">' + (c.color === 'ok' ? '✓ ' : '✕ ') + esc(c.title) + (c.state === 'pending' ? ' (' + c.blockers.length + ' to finish)' : '') + '</div>';
+    if (c.state === 'stop') h += '<div class="dq-hint" style="margin:4px 0 0;color:#d64545"><b>This driver cannot drive a CMV right now:</b></div>' + list(c.stops) + (c.blockers.length ? '<div class="dq-hint" style="margin:8px 0 0">Also still to finish:</div>' + list(c.blockers) : '');
+    else if (c.state === 'pending') h += '<div class="dq-hint" style="margin:4px 0 0">Do not put this driver on the road until these are done:</div>' + list(c.blockers);
+    else h += '<div class="dq-hint" style="margin:4px 0 0">Every required hiring item is on file.' + (c.follow.length ? ' Still finish these soon:' : '') + '</div>' + (c.follow.length ? list(c.follow) : '');
+    if (c.signed && !c.lapsed) h += '<div class="dq-hint" style="margin:8px 0 0">Signed off by <b>' + esc(c.cleared_by || '') + '</b> on ' + C.us(C.parse(c.cleared_on)) + '</div>';
+    if (c.lapsed) h += '<div class="dq-hint" style="margin:8px 0 0;color:#d64545"><b>The earlier sign-off (' + C.us(C.parse(c.cleared_on)) + ') no longer applies.</b> Fix the items above, then sign off again.</div>' + '<div style="margin-top:8px">' + btn('Clear old sign-off', 'DQF.signoff(false)') + '</div>';
+    if (c.canSign) h += '<div style="margin-top:10px">' + btn('Sign off: approved for hire', 'DQF.signoff(true)', 'action-btn') + '</div>';
+    return h + '</div>';
+  }
+  function clearPill(e) {
+    var c = e.clearance; if (!c) return '<span class="tag tag-muted">Former</span>';
+    if (c.state === 'stop') return '<span class="tag tag-red">Do not drive</span>';
+    if (c.state === 'pending') return '<span class="tag tag-red">Not approved · ' + c.blockers.length + ' left</span>';
+    return '<span class="tag tag-green">Approved' + (c.signed ? ' ✓ signed' : ' · needs sign-off') + '</span>';
+  }
+  async function signoff(on) {
+    var d = curDriver(); if (!d) return;
+    var patch = on ? { cleared_on: todayIso(), cleared_by: me() || 'Admin' } : { cleared_on: null, cleared_by: null };
+    var r = await sb.from('driver_dqf').update(patch).eq('driver_id', d.id);
+    if (r.error) { say(/cleared_on|cleared_by|schema cache/i.test(r.error.message) ? 'Sign-off needs a one-time database update. Ask Claude to run tools/driver-clearance.sql.' : 'Error: ' + r.error.message, 'error'); return; }
+    log(on ? 'Approved driver for hire' : 'Cleared driver approval', d.id, {}); say(on ? 'Signed off: approved for hire' : 'Old sign-off cleared'); await refresh();
+  }
+
   // ---------- forms ----------
   function fieldHtml(f) {
     var id = 'dqf-f-' + f.k, v = f.val == null ? '' : f.val, lab = '<div class="form-label">' + esc(f.label) + (f.req ? ' *' : '') + '</div>';
@@ -152,13 +179,13 @@
     var ev = evalAll(), rows = S.drivers.filter(function (d) { var e = ev[d.id]; return S.showFormer ? true : !(e && e.ended) && (!d.status || d.status === 'active'); });
     var h = '<div class="dq-hint">Each driver has a checklist. Green means done, orange means something expires soon, red means missing or overdue.</div>';
     h += '<label style="font-size:12px;color:var(--text2);display:flex;gap:6px;align-items:center;margin-bottom:8px"><input type="checkbox" ' + (S.showFormer ? 'checked' : '') + ' onchange="DQF.former(this.checked)"> Show former drivers</label>';
-    h += '<div class="panel"><table class="data-table"><thead><tr><th>Driver</th><th>Type</th><th>File</th><th>Medical card</th><th>License</th><th></th></tr></thead><tbody>';
+    h += '<div class="panel"><table class="data-table"><thead><tr><th>Driver</th><th>Type</th><th>Hiring status</th><th>File</th><th>Medical card</th><th>License</th><th></th></tr></thead><tbody>';
     h += rows.map(function (d) {
       var q = S.dqf[d.id], e = ev[d.id];
-      if (!q) return '<tr><td class="td-primary">' + esc(d.full_name) + '</td><td colspan="4" style="color:var(--text3);font-size:13px">Does this driver have a CDL?</td><td style="white-space:nowrap">' + btn('Yes, CDL', 'DQF.quickSetup(\'' + d.id + '\',true)', 'action-btn') + ' ' + btn('No CDL', 'DQF.quickSetup(\'' + d.id + '\',false)') + '</td></tr>';
+      if (!q) return '<tr><td class="td-primary">' + esc(d.full_name) + '</td><td colspan="5" style="color:var(--text3);font-size:13px">Does this driver have a CDL?</td><td style="white-space:nowrap">' + btn('Yes, CDL', 'DQF.quickSetup(\'' + d.id + '\',true)', 'action-btn') + ' ' + btn('No CDL', 'DQF.quickSetup(\'' + d.id + '\',false)') + '</td></tr>';
       var med = e.items.filter(function (i) { return i.key === 'medical'; })[0], lic = e.items.filter(function (i) { return i.key === 'license'; })[0];
-      return '<tr><td class="td-primary">' + esc(d.full_name) + '</td><td>' + (e.cdl ? '<span class="tag tag-blue">CDL</span>' : '<span class="tag tag-muted">No CDL</span>') + '</td><td>' + (e.ended ? '<span class="tag tag-muted">Former</span>' : dot(e.worst) + e.pct + '% complete') + '</td><td>' + (med ? dot(med.status) + '<span style="font-size:12px">' + esc(med.detail.split(' (')[0]) + '</span>' : '—') + '</td><td>' + (lic ? dot(lic.status) + '<span style="font-size:12px">' + esc(lic.detail.split(' (')[0]) + '</span>' : '—') + '</td><td>' + btn('Open file', 'DQF.open(\'' + d.id + '\')', 'action-btn') + '</td></tr>';
-    }).join('') || '<tr><td colspan="6"><div class="empty">No drivers yet</div></td></tr>';
+      return '<tr><td class="td-primary">' + esc(d.full_name) + '</td><td>' + (e.cdl ? '<span class="tag tag-blue">CDL</span>' : '<span class="tag tag-muted">No CDL</span>') + '</td><td>' + clearPill(e) + '</td><td>' + (e.ended ? '<span class="tag tag-muted">Former</span>' : dot(e.worst) + e.pct + '% complete') + '</td><td>' + (med ? dot(med.status) + '<span style="font-size:12px">' + esc(med.detail.split(' (')[0]) + '</span>' : '—') + '</td><td>' + (lic ? dot(lic.status) + '<span style="font-size:12px">' + esc(lic.detail.split(' (')[0]) + '</span>' : '—') + '</td><td>' + btn('Open file', 'DQF.open(\'' + d.id + '\')', 'action-btn') + '</td></tr>';
+    }).join('') || '<tr><td colspan="7"><div class="empty">No drivers yet</div></td></tr>';
     return h + '</tbody></table></div>';
   }
 
@@ -218,7 +245,7 @@
   function renderDriver() {
     var d = curDriver(); if (!d) return; var q = S.dqf[d.id] || {}, x = forDriver(d.id), e = C.evalDriver(d, S.dqf[d.id], x), cdl = q.cdl_holder !== false;
     var tabs = [['check', 'Checklist'], ['details', 'Details'], ['docs', 'Documents'], ['mvr', 'Driving record']]; if (cdl) tabs.push(['da', 'Drug & Alcohol']);
-    var h = '<div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start;flex-wrap:wrap"><div><div class="modal-title" style="margin:0">' + esc(d.full_name) + ' ' + (cdl ? '<span class="tag tag-blue">CDL</span>' : '<span class="tag tag-muted">No CDL</span>') + '</div><div class="dq-hint" style="margin:4px 0 0">' + (e.ended ? 'Former driver' : dot(e.worst) + e.pct + '% of the file is complete') + '</div></div><div style="display:flex;gap:8px">' + btn('Print audit sheet', 'DQF.print()', 'action-btn') + btn('Close', 'DQF.closeDriver()') + '</div></div>';
+    var h = '<div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start;flex-wrap:wrap"><div><div class="modal-title" style="margin:0">' + esc(d.full_name) + ' ' + (cdl ? '<span class="tag tag-blue">CDL</span>' : '<span class="tag tag-muted">No CDL</span>') + '</div><div class="dq-hint" style="margin:4px 0 0">' + (e.ended ? 'Former driver' : dot(e.worst) + e.pct + '% of the file is complete') + '</div></div><div style="display:flex;gap:8px">' + btn('Print audit sheet', 'DQF.print()', 'action-btn') + btn('Close', 'DQF.closeDriver()') + '</div></div>' + clearBanner(e, d);
     h += '<div class="dq-tabs" style="margin-top:14px">' + tabs.map(function (t) { return '<button class="dq-tab' + (S.sub === t[0] ? ' on' : '') + '" onclick="DQF.sub(\'' + t[0] + '\')">' + t[1] + '</button>'; }).join('') + '</div>';
     h += S.sub === 'check' ? subCheck(e) : S.sub === 'details' ? subDetails(d, q) : S.sub === 'docs' ? subDocs(d, q, x) : S.sub === 'mvr' ? subMvr(d, x) : subDA(d, x);
     $('dqf-driver-body').innerHTML = h;
@@ -412,6 +439,7 @@
     var li = function (a) { return a.length ? a.join('') : '<tr><td colspan="3"><i>None</i></td></tr>'; };
     var html = '<!doctype html><meta charset="utf-8"><title>Driver file - ' + esc(d.full_name) + '</title><style>body{font:13px Arial,sans-serif;margin:24px;color:#111}h1{font-size:20px;margin:0}h2{font-size:15px;margin:20px 0 6px;border-bottom:1px solid #999}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:5px 7px;text-align:left;vertical-align:top}.ok{color:#176b36}.warn{color:#a15c00}.bad{color:#b00020;font-weight:bold}small{color:#555}</style>';
     html += '<h1>Bashka Express LLC: Driver qualification file</h1><div>USDOT 1930147 · MC 1041182 · printed ' + C.us(C.today()) + '</div><h2>' + esc(d.full_name) + ' (' + (e.cdl ? 'CDL' : 'no CDL') + ')</h2><div>License ' + esc(d.license_number || '—') + ' ' + esc(d.license_state || '') + ' · expires ' + (d.license_expiration ? C.us(C.parse(d.license_expiration)) : '—') + ' · Medical card expires ' + (d.medical_card_expiration ? C.us(C.parse(d.medical_card_expiration)) : '—') + ' · Hired ' + (q.hire_date ? C.us(C.parse(q.hire_date)) : '—') + (q.terminated_on ? ' · Left ' + C.us(C.parse(q.terminated_on)) : '') + '</div>';
+    if (e.clearance) html += '<h2>Hiring decision</h2><div><b>' + esc(e.clearance.title) + '</b>' + (e.clearance.signed ? ' · signed off by ' + esc(e.clearance.cleared_by || '') + ' on ' + C.us(C.parse(e.clearance.cleared_on)) : ' · not signed off') + '</div>';
     html += '<h2>Checklist</h2><table><tr><th>Item</th><th>Status</th><th>Rule</th></tr>' + li(e.items.map(function (i) { return '<tr><td>' + esc(i.label) + '<br><small>' + esc(i.detail) + '</small></td><td class="' + i.status + '">' + { ok: 'OK', warn: 'Soon', bad: 'Missing / overdue', na: 'Not needed' }[i.status] + '</td><td><small>' + esc(i.reg) + '</small></td></tr>'; })) + '</table>';
     html += '<h2>Documents on file</h2><table><tr><th>Document</th><th>Date</th><th>Keep until</th></tr>' + li(x.files.map(function (f) { var k = C.keepUntil(f, q.terminated_on); return '<tr><td>' + esc(DOC_LABELS[f.doc_type] || f.doc_type) + '<br><small>' + esc(f.file_name || '') + '</small></td><td>' + (f.doc_date ? C.us(C.parse(f.doc_date)) : '—') + '</td><td>' + (k.date ? C.us(k.date) : esc(k.why)) + '</td></tr>'; })) + '</table>';
     html += '<h2>Driving records</h2><table><tr><th>Kind</th><th>Pulled</th><th>Reviewed by / on</th></tr>' + li(x.mvrs.map(function (m) { return '<tr><td>' + esc(m.kind) + '</td><td>' + C.us(C.parse(m.mvr_date)) + '</td><td>' + esc(m.reviewed_by || '—') + ' ' + (m.reviewed_on ? C.us(C.parse(m.reviewed_on)) : '') + '</td></tr>'; })) + '</table>';
@@ -428,5 +456,5 @@
     if (n) { b.textContent = n; b.style.display = 'inline-block'; } else b.style.display = 'none';
   }
 
-  window.DQF = { show: show, tab: setTab, sub: setSub, open: open, closeDriver: closeDriver, closeForm: closeForm, submitForm: submitForm, former: function (v) { S.showFormer = v; render(); }, quickSetup: quickSetup, saveDetails: saveDetails, addDoc: addDoc, delDoc: delDoc, view: view, voidRec: voidRec, addMvr: addMvr, addQuery: addQuery, addTest: addTest, editViol: editViol, addProg: addProg, voidProg: voidProg, csv: csv, print: printSheet, refreshBadge: badge };
+  window.DQF = { show: show, tab: setTab, sub: setSub, open: open, closeDriver: closeDriver, closeForm: closeForm, submitForm: submitForm, former: function (v) { S.showFormer = v; render(); }, quickSetup: quickSetup, saveDetails: saveDetails, addDoc: addDoc, delDoc: delDoc, view: view, voidRec: voidRec, addMvr: addMvr, addQuery: addQuery, addTest: addTest, editViol: editViol, addProg: addProg, voidProg: voidProg, csv: csv, print: printSheet, refreshBadge: badge, signoff: signoff };
 })();

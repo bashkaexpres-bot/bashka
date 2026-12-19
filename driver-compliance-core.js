@@ -48,7 +48,7 @@
     function doc(t) { return files.filter(function (f) { return f.doc_type === t; }).length > 0; }
     var hire = parse(q.hire_date), term = parse(q.terminated_on);
 
-    if (term && term <= now) return { items: [], worst: 'na', counts: { ok: 0, warn: 0, bad: 0 }, pct: 100, ended: true, cdl: cdl };
+    if (term && term <= now) return { items: [], worst: 'na', counts: { ok: 0, warn: 0, bad: 0 }, pct: 100, ended: true, cdl: cdl, clearance: null };
 
     // 1. Application (391.21)
     add('application', 'Employment application', '391.21 · 391.51(b)(1)', doc('application') ? 'ok' : 'bad', doc('application') ? 'On file' : 'Upload the signed application');
@@ -172,10 +172,33 @@
       });
     }
 
+    // ---- Hiring decision: can this driver be approved to drive, and if not, why not
+    var licD = parse(d.license_expiration), medD = parse(d.medical_card_expiration);
+    var stops = [], blockers = [], follow = [];
+    items.forEach(function (i) {
+      var k = i.key, hard = false;
+      if (i.status === 'bad') {
+        if (k === 'license' && licD && licD < now) hard = true;
+        else if (k === 'medical' && medD && medD < now) hard = true;
+        else if (k === 'mvr_result' || k === 'ch_followon' || k.indexOf('violation_') === 0) hard = true;
+        else if (k === 'pre_test' && /^(Result is|Test dated)/.test(i.detail)) hard = true;
+        (hard ? stops : blockers).push({ label: i.label, detail: i.detail, key: k, group: i.group });
+      } else if (i.status === 'warn') follow.push({ label: i.label, detail: i.detail, key: k, group: i.group });
+    });
+    if (!hire) blockers.unshift({ label: 'Hire date', detail: 'Enter the hire date in Details', key: 'hire_date', group: 'dqf' });
+    var clearance = stops.length ? { state: 'stop', title: 'Do not drive', color: 'bad', stops: stops, blockers: blockers, follow: follow }
+      : blockers.length ? { state: 'pending', title: 'Not approved yet', color: 'bad', stops: stops, blockers: blockers, follow: follow }
+      : follow.length ? { state: 'approved_followup', title: 'Approved to drive', color: 'ok', stops: stops, blockers: blockers, follow: follow }
+      : { state: 'approved', title: 'Approved to drive', color: 'ok', stops: stops, blockers: blockers, follow: follow };
+    var signed = !!q.cleared_on;
+    clearance.signed = signed; clearance.cleared_on = q.cleared_on || null; clearance.cleared_by = q.cleared_by || null;
+    clearance.canSign = !signed && (clearance.state === 'approved' || clearance.state === 'approved_followup');
+    clearance.lapsed = signed && (clearance.state === 'stop' || clearance.state === 'pending');
+
     var counts = { ok: 0, warn: 0, bad: 0 };
     items.forEach(function (i) { if (counts[i.status] !== undefined) counts[i.status]++; });
     var total = counts.ok + counts.warn + counts.bad;
-    return { items: items, worst: counts.bad ? 'bad' : counts.warn ? 'warn' : 'ok', counts: counts, pct: total ? Math.round(100 * counts.ok / total) : 100, ended: false, cdl: cdl };
+    return { items: items, worst: counts.bad ? 'bad' : counts.warn ? 'warn' : 'ok', counts: counts, pct: total ? Math.round(100 * counts.ok / total) : 100, ended: false, cdl: cdl, clearance: clearance };
   }
 
   // Random testing tracker for one calendar year (382.305): 50% drug / 10% alcohol of the average number of driver positions
