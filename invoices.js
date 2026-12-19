@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   var C = window.InvCore, IC = C;
-  var S = { loaded: false, err: null, card: [], inv: [], tab: 'list', cur: null, review: null, busy: false, fscDefault: null };
+  var S = { loaded: false, err: null, card: [], inv: [], od: [], tab: 'list', cur: null, review: null, busy: false, fscDefault: null };
   var $ = function (id) { return document.getElementById(id); };
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
   var say = function (m, t) { if (window.toast) window.toast(m, t || 'success'); };
@@ -13,7 +13,7 @@
   function css() {
     if ($('inv-style')) return;
     var s = document.createElement('style'); s.id = 'inv-style';
-    s.textContent = '.iv-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px}.iv-tab{padding:9px 16px;border-radius:8px;border:1px solid var(--border);background:transparent;color:var(--text2);cursor:pointer;font-weight:600;font-size:13px}.iv-tab.on{background:var(--accent,#d95f2a);color:#fff;border-color:transparent}.iv-hint{font-size:12px;color:var(--text3);margin:2px 0 12px}.iv-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:16px}.iv-card{border:1px solid var(--border2,var(--border));border-radius:10px;padding:12px}.iv-card b{display:block;font-size:22px}.iv-card span{font-size:11px;color:var(--text3);text-transform:uppercase;letter-spacing:.04em}.iv-tag{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:10px;color:#fff;white-space:nowrap}.iv-bad{background:#d64545}.iv-warn{background:#e8a020}.iv-info{background:#6b7280}.iv-ok{background:#2f9e5f}.iv-scroll{overflow-x:auto}.iv-in{width:68px;padding:4px;border:1px solid var(--border);border-radius:6px;background:transparent;color:var(--text);text-align:right}.iv-name{min-width:230px}.iv-num{text-align:right;white-space:nowrap}.iv-row-off{opacity:.45}.iv-sec{margin:18px 0 8px;font-weight:700}.iv-box{border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:12px}@media print{.dash-sidebar,.dash-header,.iv-noprint{display:none!important}}';
+    s.textContent = '.iv-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px}.iv-tab{padding:9px 16px;border-radius:8px;border:1px solid var(--border);background:transparent;color:var(--text2);cursor:pointer;font-weight:600;font-size:13px}.iv-tab.on{background:var(--accent,#d95f2a);color:#fff;border-color:transparent}.iv-hint{font-size:12px;color:var(--text3);margin:2px 0 12px}.iv-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:16px}.iv-card{border:1px solid var(--border2,var(--border));border-radius:10px;padding:12px}.iv-card b{display:block;font-size:22px}.iv-card span{font-size:11px;color:var(--text3);text-transform:uppercase;letter-spacing:.04em}.iv-tag{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:10px;color:#fff;white-space:nowrap}.iv-bad{background:#d64545}.iv-warn{background:#e8a020}.iv-info{background:#6b7280}.iv-ok{background:#2f9e5f}.iv-scroll{overflow-x:auto}.iv-in{width:68px;padding:4px;border:1px solid var(--border);border-radius:6px;background:transparent;color:var(--text);text-align:right}.iv-name{min-width:230px}.iv-num{text-align:right;white-space:nowrap}.iv-row-off{opacity:.45}.iv-od{background:rgba(255,214,10,.14)}.iv-odbox{border:1px solid #e8a020;background:rgba(255,214,10,.10);border-radius:10px;padding:12px;margin:12px 0}.iv-sec{margin:18px 0 8px;font-weight:700}.iv-box{border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:12px}@media print{.dash-sidebar,.dash-header,.iv-noprint{display:none!important}}';
     document.head.appendChild(s);
   }
   function btn(label, js, cls) { return '<button class="' + (cls || 'action-btn-neutral') + ' action-btn-sm" onclick="' + js + '">' + label + '</button>'; }
@@ -34,6 +34,8 @@
     if (a.error) { S.err = isMissing(a.error) ? 'setup' : (a.error.message || 'Could not load'); S.loaded = false; return false; }
     var b = await sb.from('customer_invoices').select('*').order('period_start', { ascending: false });
     if (b.error) { S.err = isMissing(b.error) ? 'setup' : (b.error.message || 'Could not load'); S.loaded = false; return false; }
+    var c = await sb.from('ondemand_runs').select('*').order('run_date', { ascending: false });
+    S.od = c.error ? [] : (c.data || []); S.odMissing = !!c.error;
     S.card = (a.data || []).map(function (r) { return { id: r.id, sort: r.sort, route_name: r.route_name, code: r.code || '', acct_code: r.acct_code || '', hub_alloc: r.hub_alloc || '', daily: (r.daily || []).map(Number), fsc_pct: +r.fsc_pct || 0, active: r.active !== false }; });
     S.inv = b.data || []; S.loaded = true; return true;
   }
@@ -49,9 +51,9 @@
     var root = $('inv-root'); if (!root) return;
     if (S.err === 'setup') { root.innerHTML = setup(); return; }
     if (S.err) { root.innerHTML = '<div class="iv-box">' + esc(S.err) + ' ' + btn('Try again', 'INV.show()') + '</div>'; return; }
-    var tabs = [['list', 'Invoices'], ['edit', S.cur ? 'Invoice ' + us(S.cur.period_start) : 'New invoice'], ['check', 'Check their statement'], ['card', 'Rate card']];
+    var tabs = [['list', 'Invoices'], ['edit', S.cur ? 'Invoice ' + us(S.cur.period_start) : 'New invoice'], ['od', 'On-demand'], ['check', 'Check their statement'], ['card', 'Rate card']];
     var h = '<div class="iv-tabs iv-noprint">' + tabs.map(function (t) { return '<button class="iv-tab' + (S.tab === t[0] ? ' on' : '') + '" onclick="INV.tab(\'' + t[0] + '\')">' + esc(t[1]) + '</button>'; }).join('') + '</div>';
-    h += S.tab === 'list' ? list() : S.tab === 'edit' ? edit() : S.tab === 'check' ? check() : cardView();
+    h += S.tab === 'list' ? list() : S.tab === 'edit' ? edit() : S.tab === 'check' ? check() : S.tab === 'od' ? odView() : cardView();
     root.innerHTML = h;
   }
 
@@ -61,7 +63,7 @@
     var owed = 0, late = 0, lateAmt = 0, waiting = 0;
     rows.forEach(function (r) { var p = C.payment(r, today); if (p.state === 'late') { late++; lateAmt += +r.total; } if (p.state !== 'paid') owed += +r.total; });
     var miss = C.missingWeeks(rows, today);
-    var h = '<div class="iv-cards"><div class="iv-card"><b>' + usd(owed) + '</b><span>Not paid yet</span></div><div class="iv-card"><b>' + late + '</b><span>Late (' + usd(lateAmt) + ')</span></div><div class="iv-card"><b>' + rows.length + '</b><span>Invoices saved</span></div></div>';
+    var h = '<div class="iv-cards"><div class="iv-card"><b>' + usd(owed) + '</b><span>Not paid yet</span></div><div class="iv-card"><b>' + late + '</b><span>Late (' + usd(lateAmt) + ')</span></div><div class="iv-card"><b>' + rows.length + '</b><span>Invoices saved</span></div><div class="iv-card iv-od"><b>' + usd(C.ondemandTotals(S.od).unbilled) + '</b><span>On-demand not billed yet</span></div></div>';
     h += '<div class="iv-noprint" style="margin-bottom:12px">' + btn('+ New weekly invoice', 'INV.newWeek()', 'action-btn') + '</div>';
     if (miss.length) h += '<div class="iv-box">No invoice saved for the week of ' + miss.map(function (m) { return '<a href="#" onclick="INV.newWeek(\'' + m + '\');return false">' + us(m) + '</a>'; }).join(', ') + '.</div>';
     if (!rows.length) return h + '<div class="iv-hint">No invoices yet. Press "+ New weekly invoice".</div>';
@@ -110,6 +112,7 @@
     h += '</tbody></table></div>';
     h += '<div class="iv-noprint" style="margin:10px 0">' + btn('+ Add a one-off line (extra delivery, special run)', 'INV.addLine()') + '</div>';
     h += '<div class="iv-cards" id="iv-totals">' + totalsHtml(t) + '</div>';
+    h += odBox(inv.period_start);
     h += '<div class="iv-box iv-noprint"><div class="iv-sec" style="margin-top:0">Status: ' + esc(inv.status) + (inv.id ? ' · ' + tag(p.state === 'paid' ? 'ok' : p.state === 'late' ? 'bad' : 'info', p.label) : '') + '</div>';
     h += '<label>Note <input id="iv-note" style="width:60%" value="' + esc(inv.note || '') + '" onchange="INV.setNote(this.value)"></label><br><br>';
     h += btn('Save invoice', 'INV.save()', 'action-btn') + ' ';
@@ -175,8 +178,57 @@
     var inv = S.cur, rows = [['Bashka', 'Settlement Period', us(inv.period_start) + ' - ' + us(inv.period_end)], ['Customer', inv.customer], [], ['Route', 'Code', 'Accounting Code', 'Hub Allocation'].concat(DAYS).concat(['Total', 'FSC'])];
     inv.lines.forEach(function (l) { var t = lineTotal(l); rows.push([l.name, l.code, l.acct, l.hub].concat(l.daily.map(function (x) { return (+x || 0).toFixed(2); })).concat([t.toFixed(2), r2(t * (+l.fsc_pct || 0)).toFixed(2)])); });
     var t = totals(inv); rows.push([], ['Base + one-off', '', '', '', '', '', '', '', '', '', '', t.base.toFixed(2)], ['Total FSC', '', '', '', '', '', '', '', '', '', '', t.fsc.toFixed(2)], ['Total Settlement', '', '', '', '', '', '', '', '', '', '', t.total.toFixed(2)]);
+    var odr = S.od.filter(function (r) { return r.week_start === inv.period_start; });
+    if (odr.length) { var ot = C.ondemandTotals(odr); rows.push([], ['ON-DEMAND (billed separately, NOT in the total above)'], ['Date', 'Run', '', '', '', '', '', '', '', '', '', 'Amount', 'FSC']); odr.forEach(function (r) { rows.push([us(r.run_date), r.name, '', '', '', '', '', '', '', '', '', (+r.amount).toFixed(2), r2(r.amount * r.fsc_pct).toFixed(2)]); }); rows.push(['On-demand total', '', '', '', '', '', '', '', '', '', '', ot.base.toFixed(2), ot.fsc.toFixed(2)]); }
     var text = rows.map(function (r) { return r.map(function (c) { c = String(c == null ? '' : c); return /[",\n]/.test(c) ? '"' + c.replace(/"/g, '""') + '"' : c; }).join(','); }).join('\r\n');
     var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + text], { type: 'text/csv' })); a.download = 'Bashka invoice ' + inv.period_start + '.csv'; document.body.appendChild(a); a.click(); a.remove();
+  }
+
+  // ---------- on-demand runs (separate, highlighted, never in the invoice total) ----------
+  function odBox(week) {
+    var rows = S.od.filter(function (r) { return r.week_start === week; });
+    if (!rows.length) return '<div class="iv-hint iv-noprint">No on-demand runs for this week. Add them in the On-demand tab.</div>';
+    var t = C.ondemandTotals(rows);
+    var h = '<div class="iv-odbox"><b>On-demand runs this week (billed separately, NOT in the total above)</b><div class="iv-scroll"><table class="data-table"><tbody>';
+    rows.forEach(function (r) { var f = r2(r.amount * r.fsc_pct); h += '<tr class="iv-od"><td>' + us(r.run_date) + '</td><td>' + esc(r.name) + '</td><td class="iv-num">' + usd(r.amount) + '</td><td class="iv-num">+ ' + usd(f) + ' FSC</td><td class="iv-num"><b>' + usd(+r.amount + f) + '</b></td></tr>'; });
+    return h + '<tr><td colspan="4"><b>On-demand total</b></td><td class="iv-num"><b>' + usd(t.total) + '</b></td></tr></tbody></table></div></div>';
+  }
+  function odView() {
+    if (S.odMissing) return '<div class="iv-box"><b>One-time setup needed</b><p class="iv-hint">The on-demand table is not in the database yet. Ask Claude to run the setup, then press Reload.</p>' + btn('Reload', 'INV.show()', 'action-btn') + '</div>';
+    var t = C.ondemandTotals(S.od);
+    var h = '<div class="iv-cards"><div class="iv-card iv-od"><b>' + usd(t.unbilled) + '</b><span>Not billed yet</span></div><div class="iv-card iv-od"><b>' + usd(t.total) + '</b><span>All on-demand (with fuel surcharge)</span></div><div class="iv-card"><b>' + S.od.length + '</b><span>Runs</span></div></div>';
+    h += '<div class="iv-hint">These are billed separately. They are never added to the weekly invoice total. Fuel surcharge is added to each run.</div>';
+    h += '<div class="iv-box iv-noprint"><b>Add a run</b><br><input type="date" id="od-date"> <input id="od-name" placeholder="Run (from, to, truck)" style="width:42%"> <input id="od-amt" type="number" step="0.01" placeholder="Price" class="iv-in" style="width:90px"> <input id="od-fsc" type="number" step="1" value="30" class="iv-in" style="width:56px"> % FSC ' + btn('Add', 'INV.odAdd()', 'action-btn') + '</div>';
+    if (!S.od.length) return h + '<div class="iv-hint">No on-demand runs yet.</div>';
+    h += '<div class="iv-scroll"><table class="data-table"><thead><tr><th>Date</th><th>Run</th><th class="iv-num">Price</th><th class="iv-num">FSC %</th><th class="iv-num">Total</th><th>Week</th><th>Status</th><th class="iv-noprint"></th></tr></thead><tbody>';
+    S.od.forEach(function (r) {
+      var f = r2(r.amount * r.fsc_pct), st = r.status || 'unbilled';
+      h += '<tr class="iv-od"><td>' + us(r.run_date) + '</td><td>' + esc(r.name) + (r.note ? '<div class="iv-hint">' + esc(r.note) + '</div>' : '') + '</td><td class="iv-num"><input class="iv-in" type="number" step="0.01" value="' + r.amount + '" onchange="INV.odSet(\'' + r.id + '\',\'amount\',this.value)"></td><td class="iv-num"><input class="iv-in" style="width:52px" type="number" value="' + Math.round(r.fsc_pct * 100) + '" onchange="INV.odSet(\'' + r.id + '\',\'fsc_pct\',this.value)"></td><td class="iv-num">' + usd(+r.amount + f) + '</td><td>' + us(r.week_start) + '</td><td>' + tag(st === 'paid' ? 'ok' : st === 'billed' ? 'info' : 'warn', st) + '</td><td class="iv-noprint">' + (st === 'unbilled' ? btn('Mark billed', "INV.odStatus('" + r.id + "','billed')") : st === 'billed' ? btn('Mark paid', "INV.odStatus('" + r.id + "','paid')") : '') + ' ' + btn('Delete', "INV.odDel('" + r.id + "')") + '</td></tr>';
+    });
+    return h + '</tbody></table></div>';
+  }
+  async function odAdd() {
+    var d = $('od-date').value, n = ($('od-name').value || '').trim(), a = parseFloat($('od-amt').value), f = (parseFloat($('od-fsc').value) || 0) / 100;
+    if (!d || !n || isNaN(a)) { say('Fill in the date, the run and the price', 'error'); return; }
+    var q = await sb.from('ondemand_runs').insert({ run_date: d, week_start: sunday(pd(d)), name: n, amount: r2(a), fsc_pct: f, created_by: me() });
+    if (q.error) { say('Could not save: ' + q.error.message, 'error'); return; }
+    say('Run added'); await load(); render();
+  }
+  async function odSet(id, col, v) {
+    var n = parseFloat(v); if (isNaN(n)) return;
+    var o = col === 'fsc_pct' ? { fsc_pct: n / 100 } : { amount: r2(n) };
+    var q = await sb.from('ondemand_runs').update(o).eq('id', id); if (q.error) { say('Could not save: ' + q.error.message, 'error'); return; }
+    await load(); render();
+  }
+  async function odStatus(id, st) {
+    var o = { status: st }; o[st === 'paid' ? 'paid_on' : 'billed_on'] = iso(new Date());
+    var q = await sb.from('ondemand_runs').update(o).eq('id', id); if (q.error) { say('Could not save: ' + q.error.message, 'error'); return; }
+    await load(); render();
+  }
+  async function odDel(id) {
+    if (!confirm('Delete this run?')) return;
+    var q = await sb.from('ondemand_runs').delete().eq('id', id); if (q.error) { say('Could not delete: ' + q.error.message, 'error'); return; }
+    await load(); render();
   }
 
   // ---------- check their statement ----------
@@ -248,5 +300,5 @@
     say('Rate card saved'); await load(); render();
   }
 
-  window.INV = { show: show, tab: function (t) { S.tab = t; render(); }, newWeek: newWeek, open: open, setDay: setDay, setFsc: setFsc, setName: setName, setNote: setNote, setStart: setStart, addLine: addLine, copyLast: copyLast, save: function () { return save(); }, mark: mark, del: del, csv: csv, upload: upload, saveStatement: saveStatement, cardOn: cardOn, cardDay: cardDay, cardFsc: cardFsc, saveCard: saveCard, _S: S };
+  window.INV = { odAdd: odAdd, odSet: odSet, odStatus: odStatus, odDel: odDel, show: show, tab: function (t) { S.tab = t; render(); }, newWeek: newWeek, open: open, setDay: setDay, setFsc: setFsc, setName: setName, setNote: setNote, setStart: setStart, addLine: addLine, copyLast: copyLast, save: function () { return save(); }, mark: mark, del: del, csv: csv, upload: upload, saveStatement: saveStatement, cardOn: cardOn, cardDay: cardDay, cardFsc: cardFsc, saveCard: saveCard, _S: S };
 })();

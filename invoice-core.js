@@ -178,6 +178,13 @@
     return out;
   }
 
-  var api = { DAYS: DAYS, PAY_DAYS: PAY_DAYS, money: money, readWorkbook: readWorkbook, parseStatement: parseStatement, cardTotals: cardTotals, daysWorked: daysWorked, review: review, payment: payment, missingWeeks: missingWeeks, key: key };
+  // on-demand runs are billed separately and never added to the weekly invoice total
+  function ondemandTotals(rows) {
+    var base = 0, fsc = 0, unb = 0;
+    (rows || []).forEach(function (r) { var a = +r.amount || 0, f = a * (+r.fsc_pct || 0); base += a; fsc += f; if ((r.status || 'unbilled') === 'unbilled') unb += a + f; });
+    return { base: r2(base), fsc: r2(fsc), total: r2(base + fsc), unbilled: r2(unb) };
+  }
+
+  var api = { ondemandTotals: ondemandTotals, DAYS: DAYS, PAY_DAYS: PAY_DAYS, money: money, readWorkbook: readWorkbook, parseStatement: parseStatement, cardTotals: cardTotals, daysWorked: daysWorked, review: review, payment: payment, missingWeeks: missingWeeks, key: key };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.InvCore = api;
 })(typeof window !== 'undefined' ? window : this);
