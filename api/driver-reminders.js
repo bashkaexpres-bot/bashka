@@ -35,7 +35,10 @@ async function digest(now) {
   const anyCdl = setUp.some((d) => dqfMap[d.id].cdl_holder !== false && (!d.status || d.status === 'active'));
   const company = C.programStatus(prog, anyCdl, now).filter((p) => p.status === 'bad' || p.status === 'warn')
     .map((p) => ({ driver: 'Company', label: p.label, status: p.status, detail: p.detail, due: null }));
-  return { items: list.concat(company), unset: unset.map((d) => d.full_name) };
+  let waiting = 0;
+  try { const w = await sb('/rest/v1/da_inbox?select=id&status=in.(new,needs_look)'); if (w.ok) waiting = (await w.json()).length; } catch (e) { /* table not created yet */ }
+  const inbox = waiting ? [{ driver: 'Company', label: 'Test results from email waiting for you', status: 'bad', detail: waiting + ' to confirm in Driver Compliance > Test Results', due: null }] : [];
+  return { items: list.concat(company, inbox), unset: unset.map((d) => d.full_name) };
 }
 
 // Items worth emailing: anything red, plus orange items on a few set countdown days so you are not nagged every morning.

@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   var C = window.DQFCore;
-  var S = { loaded: false, err: null, drivers: [], dqf: {}, files: [], mvrs: [], queries: [], tests: [], viol: [], prog: [], tab: 'todo', openId: null, sub: 'check', showFormer: false };
+  var S = { loaded: false, err: null, drivers: [], dqf: {}, files: [], mvrs: [], queries: [], tests: [], viol: [], prog: [], inbox: [], inboxErr: null, tab: 'todo', openId: null, sub: 'check', showFormer: false };
   var F = null; // the form that is open
   var $ = function (id) { return document.getElementById(id); };
   var esc = function (s) { return window.escHtml ? window.escHtml(s) : String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
@@ -47,6 +47,7 @@
     if (bad) { S.err = isMissingTable(bad.error) ? 'setup' : bad.error.message; S.loaded = false; return false; }
     S.err = null; S.drivers = r[0].data || []; S.dqf = {}; (r[1].data || []).forEach(function (x) { S.dqf[x.driver_id] = x; });
     S.files = r[2].data || []; S.mvrs = r[3].data || []; S.queries = r[4].data || []; S.tests = r[5].data || []; S.viol = r[6].data || []; S.prog = r[7].data || [];
+    try { var ib = await sb.from('da_inbox').select('*').order('created_at', { ascending: false }).limit(100); S.inbox = (ib && ib.data) || []; S.inboxErr = ib && ib.error ? (isMissingTable(ib.error) ? 'setup' : ib.error.message) : null; } catch (e) { S.inbox = []; S.inboxErr = 'setup'; }
     S.loaded = true; return true;
   }
   function forDriver(id) {
@@ -150,9 +151,10 @@
     var root = $('dqf-root'); if (!root) return;
     if (S.err === 'setup') { root.innerHTML = '<div class="panel"><div class="panel-body"><div class="modal-title" style="margin-bottom:8px">One-time setup needed</div><div style="font-size:14px;line-height:1.6;color:var(--text2)">The Driver Compliance tables are not in the database yet. Ask Claude to run <b>tools/driver-compliance.sql</b> in Supabase (it only adds new tables).</div></div></div>'; return; }
     if (S.err) { root.innerHTML = '<div class="panel"><div class="panel-body"><div class="empty">Error: ' + esc(S.err) + '</div></div></div>'; return; }
-    var tabs = [['todo', 'To Do'], ['drivers', 'Drivers'], ['da', 'Drug & Alcohol'], ['records', 'Records']];
+    var waiting = inboxWaiting().length, tabs = [['todo', 'To Do'], ['drivers', 'Drivers'], ['da', 'Drug & Alcohol'], ['inbox', 'Test Results' + (waiting ? ' (' + waiting + ')' : '')], ['records', 'Records']];
     var html = '<div class="dq-tabs">' + tabs.map(function (t) { return '<button class="dq-tab' + (S.tab === t[0] ? ' on' : '') + '" onclick="DQF.tab(\'' + t[0] + '\')">' + t[1] + '</button>'; }).join('') + '</div>';
-    html += S.tab === 'todo' ? viewTodo() : S.tab === 'drivers' ? viewDrivers() : S.tab === 'da' ? viewDA() : viewRecords();
+    if (waiting && S.tab !== 'inbox') html += '<div class="panel" style="margin-bottom:16px;border-color:#e8a020"><div class="panel-body"><b>' + waiting + ' test result' + (waiting === 1 ? '' : 's') + ' from email waiting for you.</b> ' + btn('Review', 'DQF.tab(\'inbox\')', 'action-btn') + '</div></div>';
+    html += S.tab === 'todo' ? viewTodo() : S.tab === 'drivers' ? viewDrivers() : S.tab === 'da' ? viewDA() : S.tab === 'inbox' ? viewInbox() : viewRecords();
     $('dqf-root').innerHTML = html;
   }
   function setTab(t) { S.tab = t; render(); }
@@ -329,6 +331,69 @@
     log('Deleted driver document', f.driver_id, {}); say('Deleted'); await refresh();
   }
   async function view(path) { var w = window.open('', '_blank'); var r = await sb.storage.from('driver-documents').createSignedUrl(path, 300); if (r.error || !r.data || !r.data.signedUrl) { if (w) w.close(); say('Could not open the file', 'error'); return; } if (w) w.location.href = r.data.signedUrl; else location.href = r.data.signedUrl; }
+
+  // ---------- test results that arrive by email ----------
+  function inboxWaiting() { return (S.inbox || []).filter(function (x) { return x.status === 'new' || x.status === 'needs_look'; }); }
+  function driverName(id) { var d = S.drivers.filter(function (x) { return x.id === id; })[0]; return d ? d.full_name : ''; }
+  function viewInbox() {
+    if (S.inboxErr === 'setup') return '<div class="panel"><div class="panel-body"><div class="modal-title" style="margin-bottom:8px">One-time setup needed</div><div style="font-size:14px;line-height:1.6;color:var(--text2)">Ask Claude to run <b>tools/da-inbox.sql</b> in Supabase (it only adds a new table). Then drug test reports that arrive by email will show up here.</div></div></div>';
+    if (S.inboxErr) return '<div class="panel"><div class="panel-body"><div class="empty">Error: ' + esc(S.inboxErr) + '</div></div></div>';
+    var wait = inboxWaiting(), done = (S.inbox || []).filter(function (x) { return x.status === 'confirmed' || x.status === 'dismissed'; }).slice(0, 15);
+    var rl = { negative: ['Negative', 'tag-green'], negative_dilute: ['Negative (dilute)', 'tag-green'], positive: ['POSITIVE', 'tag-red'], refusal: ['REFUSAL', 'tag-red'], cancelled: ['Cancelled', 'tag-orange'] };
+    var h = '<div class="dq-hint">Drug test reports that arrive by email show up here already filled in. Nothing is added to a driver until you confirm it.</div>';
+    h += '<div class="panel" style="margin-bottom:16px"><div class="panel-header"><div class="panel-title">Waiting for you</div></div><div class="panel-body">';
+    h += wait.length ? wait.map(function (x) {
+      var p = x.parsed || {}, r = rl[p.result] || ['Unclear', 'tag-orange'], name = x.driver_id ? driverName(x.driver_id) : '';
+      var ok = x.status === 'new' && x.driver_id;
+      var why = (p.problems || []).length ? '<div class="dq-hint" style="margin:4px 0 0;color:#e8a020">' + esc(p.problems.join('. ')) + '</div>' : '';
+      return '<div class="dq-row"><div style="min-width:0"><span class="tag ' + r[1] + '">' + r[0] + '</span> <b>' + esc(name || p.name || 'Unknown driver') + '</b>' + (name ? '' : ' <span class="dq-hint">(not matched to a driver)</span>') + '<div class="dq-hint" style="margin:3px 0 0">' + esc(KIND_LABEL[p.kind] || p.reason || 'Reason not read') + ' · tested ' + (p.collection ? C.us(C.parse(p.collection)) : '—') + (p.verified ? ' · verified ' + C.us(C.parse(p.verified)) : '') + '</div>' + why + '</div><div style="white-space:nowrap">' + (x.file_path ? btn('View PDF', 'DQF.viewInbox(\'' + x.id + '\')') + ' ' : '') + (ok ? btn('Confirm', 'DQF.inboxConfirm(\'' + x.id + '\')', 'action-btn') + ' ' : '') + btn(ok ? 'Edit' : 'Fix and confirm', 'DQF.inboxFix(\'' + x.id + '\')', ok ? '' : 'action-btn') + ' ' + btn('Not a test', 'DQF.inboxDismiss(\'' + x.id + '\')') + '</div></div>';
+    }).join('') : '<div class="empty">Nothing waiting</div>';
+    h += '</div></div>';
+    if (done.length) h += '<div class="panel"><div class="panel-header"><div class="panel-title">Handled</div></div><div class="panel-body">' + done.map(function (x) { var p = x.parsed || {}; return '<div class="dq-row"><div><b>' + esc(driverName(x.driver_id) || p.name || '') + '</b> · ' + esc((rl[p.result] || ['—'])[0]) + ' · ' + (x.status === 'confirmed' ? 'added' : 'dismissed' + (x.note ? ' (' + esc(x.note) + ')' : '')) + (x.handled_at ? ' · ' + C.us(C.parse(String(x.handled_at).slice(0, 10))) : '') + '</div></div>'; }).join('') + '</div></div>';
+    return h;
+  }
+  async function viewInbox_(id) { var x = S.inbox.filter(function (z) { return z.id === id; })[0]; if (x && x.file_path) return view(x.file_path); }
+  async function inboxSave(x, did, v) {
+    var level = null, retain = C.daRetainYears(v.result, level);
+    var row = { driver_id: did, test_kind: v.test_kind, substance: 'drug', test_date: v.test_date, result: v.result, mro_verified_on: v.mro_verified_on || null, notes: v.notes || 'Added from emailed MRO report' };
+    var r = await sb.from('driver_dot_tests').insert(row).select('id').single(); if (r.error) throw r.error;
+    if (x.file_path) {
+      var dest = 'driver-files/' + did + '/' + Date.now() + '-' + (x.file_name || 'report.pdf').replace(/[^A-Za-z0-9._-]+/g, '_').slice(-80);
+      var cp = await sb.storage.from('driver-documents').copy(x.file_path, dest);
+      if (cp.error) say('The test was saved, but the PDF could not be copied to the driver file: ' + cp.error.message, 'error');
+      else await sb.from('driver_files').insert({ driver_id: did, doc_type: 'da_result', file_path: dest, file_name: x.file_name || 'report.pdf', uploaded_by: (currentUser && currentUser.id) || null, doc_date: v.test_date, retain_years: retain, record_kind: 'test', record_id: r.data.id });
+    }
+    var isViol = v.result === 'positive' || v.result === 'refusal';
+    if (isViol) await sb.from('driver_dot_violations').insert({ driver_id: did, test_id: r.data.id, kind: v.result === 'refusal' ? 'refusal' : 'positive_drug', occurred_on: v.test_date });
+    await sb.from('da_inbox').update({ status: 'confirmed', driver_id: did, handled_by: me() || 'Admin', handled_at: new Date().toISOString() }).eq('id', x.id);
+    log('Added test from email', did, { kind: v.test_kind, result: v.result });
+    say(isViol ? 'Saved. This driver must stop driving now. Open the violation steps.' : 'Added to the driver file ✓', isViol ? 'error' : 'success');
+    await refresh();
+  }
+  async function inboxConfirm(id) {
+    var x = S.inbox.filter(function (z) { return z.id === id; })[0]; if (!x || !x.driver_id) return; var p = x.parsed || {};
+    var existing = S.tests.filter(function (t) { return t.driver_id === x.driver_id && t.test_kind === p.kind && t.test_date === (p.collection || p.verified) && t.substance === 'drug'; });
+    if (existing.length && !confirm('This driver already has a ' + (KIND_LABEL[p.kind] || '') + ' drug test on that date. Add it again?')) return;
+    try { await inboxSave(x, x.driver_id, { test_kind: p.kind, test_date: p.collection || p.verified, result: p.result, mro_verified_on: p.verified }); } catch (e) { say('Error: ' + (e.message || e), 'error'); }
+  }
+  function inboxFix(id) {
+    var x = S.inbox.filter(function (z) { return z.id === id; })[0]; if (!x) return; var p = x.parsed || {};
+    var cdl = activeDrivers().filter(function (d) { return (S.dqf[d.id] || {}).cdl_holder !== false; });
+    var fields = [
+      { k: 'driver_id', label: 'Driver' + (p.name ? ' (report says: ' + p.name + ')' : ''), type: 'select', val: x.driver_id || '', opts: [['', 'Choose a driver']].concat(cdl.map(function (d) { return [d.id, d.full_name]; })), req: true },
+      { k: 'test_kind', label: 'Why was the test done?', type: 'select', val: p.kind || 'random', opts: TEST_KINDS },
+      { k: 'test_date', label: 'Test date', type: 'date', val: p.collection || p.verified || todayIso(), req: true },
+      { k: 'result', label: 'Result', type: 'select', val: p.result || 'pending', opts: RESULTS },
+      { k: 'mro_verified_on', label: 'Date the review doctor (MRO) verified it', type: 'date', val: p.verified || '' },
+      { k: 'notes', label: 'Notes (optional)', type: 'textarea' }
+    ];
+    openForm('Check and add this test result', 'Compare with the PDF, fix anything wrong, then save.', fields, async function (v) { await inboxSave(x, v.driver_id, v); });
+  }
+  async function inboxDismiss(id) {
+    var why = prompt('Why is this not a test for the file? (for example: not a drug test, duplicate)'); if (!why) return;
+    var r = await sb.from('da_inbox').update({ status: 'dismissed', note: why, handled_by: me() || 'Admin', handled_at: new Date().toISOString() }).eq('id', id);
+    if (r.error) { say('Error: ' + r.error.message, 'error'); return; } say('Dismissed'); await refresh();
+  }
   async function voidRec(table, id) {
     var why = prompt('Why are you removing this entry? (The original is kept for the record.)'); if (!why) return;
     var r = await sb.from(table).update({ voided_at: new Date().toISOString(), void_reason: why, voided_by: (currentUser && currentUser.id) || null }).eq('id', id); if (r.error) { say('Error: ' + r.error.message, 'error'); return; }
@@ -457,5 +522,5 @@
     if (n) { b.textContent = n; b.style.display = 'inline-block'; } else b.style.display = 'none';
   }
 
-  window.DQF = { show: show, tab: setTab, sub: setSub, open: open, closeDriver: closeDriver, closeForm: closeForm, submitForm: submitForm, former: function (v) { S.showFormer = v; render(); }, quickSetup: quickSetup, saveDetails: saveDetails, addDoc: addDoc, delDoc: delDoc, view: view, voidRec: voidRec, addMvr: addMvr, addQuery: addQuery, addTest: addTest, editViol: editViol, addProg: addProg, voidProg: voidProg, csv: csv, print: printSheet, refreshBadge: badge, signoff: signoff };
+  window.DQF = { show: show, tab: setTab, sub: setSub, open: open, closeDriver: closeDriver, closeForm: closeForm, submitForm: submitForm, former: function (v) { S.showFormer = v; render(); }, quickSetup: quickSetup, saveDetails: saveDetails, addDoc: addDoc, delDoc: delDoc, view: view, voidRec: voidRec, addMvr: addMvr, addQuery: addQuery, addTest: addTest, editViol: editViol, addProg: addProg, voidProg: voidProg, csv: csv, print: printSheet, refreshBadge: badge, signoff: signoff, viewInbox: viewInbox_, inboxConfirm: inboxConfirm, inboxFix: inboxFix, inboxDismiss: inboxDismiss };
 })();

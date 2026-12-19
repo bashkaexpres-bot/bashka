@@ -287,7 +287,49 @@
     return out;
   }
 
-  var api = { evalDriver: evalDriver, randomStats: randomStats, keepUntil: keepUntil, daRetainYears: daRetainYears, addBusinessDays: addBusinessDays,
+
+  // ---- Test result emails (MRO reports as PDF): read the report text and match it to a driver
+  var MRO_KINDS = [[/pre[\s-]*employ/i, 'pre_employment'], [/random/i, 'random'], [/post[\s-]*accident/i, 'post_accident'], [/reasonable/i, 'reasonable_suspicion'], [/return[\s-]*to[\s-]*duty/i, 'return_to_duty'], [/follow[\s-]*up/i, 'follow_up']];
+  function toIsoDate(m) {
+    if (!m) return null; var p = m.split('/'); var y = +p[2]; if (y < 100) y += 2000;
+    var mo = +p[0], d = +p[1]; if (!(mo >= 1 && mo <= 12 && d >= 1 && d <= 31)) return null;
+    return y + '-' + (mo < 10 ? '0' : '') + mo + '-' + (d < 10 ? '0' : '') + d;
+  }
+  function parseMroReport(text) {
+    var t = String(text || '').replace(/\r/g, '');
+    var out = { isMro: false, ok: false, name: null, last: null, first: null, kind: null, reason: null, result: null, collection: null, verified: null, specimen: null, problems: [] };
+    out.isMro = /medical review (service|officer)|controlled substance test result/i.test(t) && /(donor information|date of collection|test reason)/i.test(t);
+    if (!out.isMro) return out;
+    var h = /\b(NEGATIVE[\s-]*DILUTE|NEGATIVE|POSITIVE|REFUSAL(?:\s+TO\s+TEST)?|REFUSED|CANCELL?ED)\s+(?:TEST\s+)?RESULT/i.exec(t);
+    if (h) { var w = h[1].toUpperCase(); out.result = /DILUTE/.test(w) ? 'negative_dilute' : /^NEGATIVE/.test(w) ? 'negative' : /POSITIVE/.test(w) ? 'positive' : /REFUS/.test(w) ? 'refusal' : 'cancelled'; }
+    else out.problems.push('Could not find the result heading');
+    var donor = t.split(/donor information/i)[1] || t;
+    var nm = /\bName:?\s*([A-Za-z'.\-]+(?:[ \t][A-Za-z'.\-]+)*)[ \t]*,[ \t]*([A-Za-z'.\-]+(?:[ \t][A-Za-z'.\-]+)?)/.exec(donor);
+    if (nm) { out.last = nm[1].trim(); out.first = nm[2].trim(); out.name = out.first + ' ' + out.last; } else out.problems.push('Could not read the driver name');
+    var rs = /Test Reason:?[ \t]*\n?[ \t]*([^\n]+)/i.exec(t);
+    if (rs) { out.reason = rs[1].trim(); MRO_KINDS.forEach(function (k) { if (!out.kind && k[0].test(rs[1])) out.kind = k[1]; }); }
+    if (!out.kind) out.problems.push('Could not read why the test was done');
+    var dc = /Date of Collection:?\s*(\d{1,2}\/\d{1,2}\/\d{2,4})/i.exec(t), mv = /MRO Verified(?:\s*\/\s*Sent)?:?\s*(\d{1,2}\/\d{1,2}\/\d{2,4})/i.exec(t);
+    out.collection = dc ? toIsoDate(dc[1]) : null; out.verified = mv ? toIsoDate(mv[1]) : null;
+    if (!out.collection && !out.verified) out.problems.push('Could not read the test date');
+    var sp = /Spec\.?\s*#:?\s*(\d+)/i.exec(t); out.specimen = sp ? sp[1] : null;
+    // a "negative" heading with a positive line is suspicious: make a person look
+    if ((out.result === 'negative' || out.result === 'negative_dilute') && /^\s*positive\s+[A-Z0-9]/im.test(t)) { out.problems.push('Heading says negative but a line says positive'); out.result = null; }
+    out.ok = !!(out.result && out.name && out.kind && (out.collection || out.verified));
+    return out;
+  }
+  function normName(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean); }
+  // Returns { driver } when exactly one driver fits, else { candidates: [...] }
+  function matchDriver(last, first, drivers) {
+    var L = normName(last), F = normName(first).slice(0, 1), cand = [];
+    (drivers || []).forEach(function (d) {
+      var tk = normName(d.full_name);
+      if (L.length && F.length && L.every(function (x) { return tk.indexOf(x) > -1; }) && tk.indexOf(F[0]) > -1) cand.push(d);
+    });
+    return cand.length === 1 ? { driver: cand[0] } : { candidates: cand };
+  }
+
+  var api = { parseMroReport: parseMroReport, matchDriver: matchDriver, evalDriver: evalDriver, randomStats: randomStats, keepUntil: keepUntil, daRetainYears: daRetainYears, addBusinessDays: addBusinessDays,
     programStatus: programStatus, attentionList: attentionList, parse: parse, iso: iso, addDays: addDays, addMonths: addMonths, diffDays: diffDays, us: us, today: today, RATES: RATES, WARN_DAYS: WARN_DAYS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.DQFCore = api;
 })(typeof window !== 'undefined' ? window : this);
