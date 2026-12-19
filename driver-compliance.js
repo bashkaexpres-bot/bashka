@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   var C = window.DQFCore;
-  var S = { loaded: false, err: null, drivers: [], dqf: {}, files: [], mvrs: [], queries: [], tests: [], viol: [], prog: [], inbox: [], inboxErr: null, tab: 'todo', openId: null, sub: 'check', showFormer: false };
+  var S = { loaded: false, err: null, drivers: [], dqf: {}, files: [], mvrs: [], queries: [], tests: [], viol: [], prog: [], inbox: [], inboxErr: null, subs: [], tab: 'todo', openId: null, sub: 'check', showFormer: false };
   var F = null; // the form that is open
   var $ = function (id) { return document.getElementById(id); };
   var esc = function (s) { return window.escHtml ? window.escHtml(s) : String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
@@ -48,6 +48,7 @@
     S.err = null; S.drivers = r[0].data || []; S.dqf = {}; (r[1].data || []).forEach(function (x) { S.dqf[x.driver_id] = x; });
     S.files = r[2].data || []; S.mvrs = r[3].data || []; S.queries = r[4].data || []; S.tests = r[5].data || []; S.viol = r[6].data || []; S.prog = r[7].data || [];
     try { var ib = await sb.from('da_inbox').select('*').order('created_at', { ascending: false }).limit(100); S.inbox = (ib && ib.data) || []; S.inboxErr = ib && ib.error ? (isMissingTable(ib.error) ? 'setup' : ib.error.message) : null; } catch (e) { S.inbox = []; S.inboxErr = 'setup'; }
+    try { var sr = await sb.from('driver_info_submissions').select('*').order('created_at', { ascending: false }).limit(300); S.subs = (sr && !sr.error && sr.data) || []; } catch (e) { S.subs = []; }
     S.loaded = true; return true;
   }
   function forDriver(id) {
@@ -181,6 +182,7 @@
     var ev = evalAll(), rows = S.drivers.filter(function (d) { var e = ev[d.id]; return S.showFormer ? true : !(e && e.ended) && (!d.status || d.status === 'active'); });
     var h = '<div class="dq-hint">Each driver has a checklist. Green means done, orange means something expires soon, red means missing or overdue.</div>';
     h += '<label style="font-size:12px;color:var(--text2);display:flex;gap:6px;align-items:center;margin-bottom:8px"><input type="checkbox" ' + (S.showFormer ? 'checked' : '') + ' onchange="DQF.former(this.checked)"> Show former drivers</label>';
+    h += subDocsPanel();
     h += '<div class="panel"><table class="data-table"><thead><tr><th>Driver</th><th>Type</th><th>Hiring status</th><th>File</th><th>Medical card</th><th>License</th><th></th></tr></thead><tbody>';
     h += rows.map(function (d) {
       var q = S.dqf[d.id], e = ev[d.id];
@@ -402,6 +404,54 @@
     var r = await sb.from('da_inbox').update({ status: 'dismissed', note: why, handled_by: me() || 'Admin', handled_at: new Date().toISOString() }).eq('id', id);
     if (r.error) { say('Error: ' + r.error.message, 'error'); return; } say('Dismissed'); await refresh();
   }
+
+  // ---------- license and medical card photos that drivers sent in (Driver Submissions) ----------
+  var SUB_DOCS = [['dl_photo_path', 'license', 'License photo', 'license_expiration'], ['medical_card_photo_path', 'medical_card', 'Medical card photo', 'medical_card_expiration']];
+  function subImported(sub, type) { var tag = 'From driver submission ' + sub.id + ' (' + type + ')'; return S.files.some(function (f) { return f.notes === tag; }); }
+  function subTarget(sub) {
+    if (sub.matched_driver_id && S.drivers.some(function (d) { return d.id === sub.matched_driver_id; })) return { id: sub.matched_driver_id, sure: true };
+    var nm = (sub.full_name || '').trim().toLowerCase(), c = S.drivers.filter(function (d) { return (d.full_name || '').trim().toLowerCase() === nm; });
+    if (c.length > 1) { var act = c.filter(function (d) { return !d.status || d.status === 'active'; }); if (act.length === 1) c = act; }
+    return c.length === 1 ? { id: c[0].id, sure: false } : { id: null, sure: false, cands: c };
+  }
+  function subReady() {
+    return (S.subs || []).filter(function (x) { return x.status !== 'dismissed'; }).map(function (x) {
+      var todo = SUB_DOCS.filter(function (d) { return x[d[0]] && !subImported(x, d[1]); });
+      return todo.length ? { sub: x, todo: todo, target: subTarget(x) } : null;
+    }).filter(Boolean);
+  }
+  function subDocsPanel() {
+    var list = subReady(); if (!list.length) return '';
+    var h = '<div class="panel" style="margin-bottom:16px"><div class="panel-header"><div class="panel-title">License and medical card photos from Driver Submissions (' + list.length + ')</div></div><div class="panel-body"><div class="dq-hint">These photos were sent in by drivers. Add them to the driver file so the checklist counts them. Nothing is added until you click.</div>';
+    h += list.map(function (r) {
+      var x = r.sub, t = r.target, pick = '';
+      if (!t.id) { var opts = (t.cands && t.cands.length ? t.cands : S.drivers.filter(function (d) { return !d.status || d.status === 'active'; })); pick = '<select id="dqf-subpick-' + x.id + '" class="form-input" style="max-width:240px;display:inline-block"><option value="">Choose the driver</option>' + opts.map(function (d) { return '<option value="' + d.id + '">' + esc(dupLabel(d)) + '</option>'; }).join('') + '</select> '; }
+      var who = t.id ? dupLabel(S.drivers.filter(function (d) { return d.id === t.id; })[0]) : 'No single driver matches';
+      return '<div class="dq-row"><div style="min-width:0"><b>' + esc(x.full_name) + '</b> <span class="dq-hint">→ ' + esc(who) + (t.id && !t.sure ? ' (matched by name)' : '') + '</span><div class="dq-hint" style="margin:3px 0 0">' + r.todo.map(function (d) { return esc(d[2]); }).join(' · ') + ' · sent ' + C.us(C.parse(String(x.created_at).slice(0, 10))) + '</div></div><div style="white-space:nowrap">' + r.todo.map(function (d) { return btn('View ' + (d[1] === 'license' ? 'license' : 'card'), 'DQF.viewSub(\'' + esc(x[d[0]]) + '\')'); }).join(' ') + ' ' + pick + btn('Add to driver file', 'DQF.importSub(\'' + x.id + '\')', 'action-btn') + '</div></div>';
+    }).join('');
+    return h + '</div></div>';
+  }
+  async function importSub(id) {
+    var x = (S.subs || []).filter(function (z) { return z.id === id; })[0]; if (!x) return;
+    var t = subTarget(x), did = t.id; if (!did) { var el = $('dqf-subpick-' + id); did = el && el.value; }
+    if (!did) { say('Choose which driver this is first', 'error'); return; }
+    var added = 0, failed = [];
+    for (var i = 0; i < SUB_DOCS.length; i++) {
+      var d = SUB_DOCS[i], path = x[d[0]]; if (!path || subImported(x, d[1])) continue;
+      var ext = (/\.[A-Za-z0-9]{2,4}$/.exec(path) || ['.jpg'])[0], dest = 'driver-files/' + did + '/' + Date.now() + '-' + d[1] + ext;
+      var cp = await sb.storage.from('driver-documents').copy(path, dest);
+      if (cp.error) { failed.push(d[2] + ': ' + cp.error.message); continue; }
+      var row = { driver_id: did, doc_type: d[1], file_path: dest, file_name: d[2] + ext, uploaded_by: (currentUser && currentUser.id) || null, doc_date: String(x.created_at).slice(0, 10), notes: 'From driver submission ' + x.id + ' (' + d[1] + ')' };
+      if (x[d[3]]) row.expires_at = x[d[3]];
+      var ins = await sb.from('driver_files').insert(row);
+      if (ins.error) { failed.push(d[2] + ': ' + ins.error.message); try { await sb.storage.from('driver-documents').remove([dest]); } catch (e) { } continue; }
+      added++;
+    }
+    log('Added submission photos to driver file', did, { submission: id, added: added });
+    if (failed.length) say('Added ' + added + '. Problem: ' + failed.join('; '), 'error'); else say('Added ' + added + ' document' + (added === 1 ? '' : 's') + ' to the driver file ✓');
+    await refresh();
+  }
+  function viewSub(path) { return view(path); }
   async function voidRec(table, id) {
     var why = prompt('Why are you removing this entry? (The original is kept for the record.)'); if (!why) return;
     var r = await sb.from(table).update({ voided_at: new Date().toISOString(), void_reason: why, voided_by: (currentUser && currentUser.id) || null }).eq('id', id); if (r.error) { say('Error: ' + r.error.message, 'error'); return; }
@@ -530,5 +580,5 @@
     if (n) { b.textContent = n; b.style.display = 'inline-block'; } else b.style.display = 'none';
   }
 
-  window.DQF = { show: show, tab: setTab, sub: setSub, open: open, closeDriver: closeDriver, closeForm: closeForm, submitForm: submitForm, former: function (v) { S.showFormer = v; render(); }, quickSetup: quickSetup, saveDetails: saveDetails, addDoc: addDoc, delDoc: delDoc, view: view, voidRec: voidRec, addMvr: addMvr, addQuery: addQuery, addTest: addTest, editViol: editViol, addProg: addProg, voidProg: voidProg, csv: csv, print: printSheet, refreshBadge: badge, signoff: signoff, viewInbox: viewInbox_, inboxConfirm: inboxConfirm, inboxFix: inboxFix, inboxDismiss: inboxDismiss };
+  window.DQF = { show: show, tab: setTab, sub: setSub, open: open, closeDriver: closeDriver, closeForm: closeForm, submitForm: submitForm, former: function (v) { S.showFormer = v; render(); }, quickSetup: quickSetup, saveDetails: saveDetails, addDoc: addDoc, delDoc: delDoc, view: view, voidRec: voidRec, addMvr: addMvr, addQuery: addQuery, addTest: addTest, editViol: editViol, addProg: addProg, voidProg: voidProg, csv: csv, print: printSheet, refreshBadge: badge, signoff: signoff, viewInbox: viewInbox_, inboxConfirm: inboxConfirm, inboxFix: inboxFix, inboxDismiss: inboxDismiss, importSub: importSub, viewSub: viewSub };
 })();
