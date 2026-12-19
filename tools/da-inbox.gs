@@ -1,5 +1,5 @@
 // Bashka Express — test results from email (Google Apps Script)
-// Every 15 minutes it looks for new emails with a PDF, reads the PDF, and sends it to the portal.
+// Every 15 minutes it looks for new emails from Back to Health (dotbacktohealth@gmail.com) with a PDF, reads the PDF, and sends it to the portal.
 // The portal keeps only drug test reports (anything else is ignored) and puts them on Driver Compliance > Test Results for you to confirm.
 // A positive, refusal or cancelled result also sends you an urgent email right away.
 //
@@ -9,8 +9,8 @@
 const ENDPOINT = 'https://bashka-three.vercel.app/api/da-inbox';
 const SEND_TO = 'ali@bashkaexpress.com';
 const DONE_LABEL = 'Bashka-Imported';
-// Edit this in Script properties as SEARCH if you want to narrow it (for example add from:drsmro.com).
-const DEFAULT_SEARCH = 'has:attachment filename:pdf newer_than:3d';
+// Only emails from Back to Health are read. To change it, add a script property named SEARCH.
+const DEFAULT_SEARCH = 'from:dotbacktohealth@gmail.com has:attachment filename:pdf newer_than:7d';
 
 function checkResults() {
   const props = PropertiesService.getScriptProperties();
