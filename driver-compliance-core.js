@@ -326,6 +326,7 @@
       var tk = normName(d.full_name);
       if (L.length && F.length && L.every(function (x) { return tk.indexOf(x) > -1; }) && tk.indexOf(F[0]) > -1) cand.push(d);
     });
+    if (cand.length > 1) { var act = cand.filter(function (d) { return !d.status || d.status === 'active'; }); if (act.length === 1) return { driver: act[0], narrowed: true }; }
     return cand.length === 1 ? { driver: cand[0] } : { candidates: cand };
   }
 

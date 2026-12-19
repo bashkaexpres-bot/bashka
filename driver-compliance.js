@@ -184,9 +184,9 @@
     h += '<div class="panel"><table class="data-table"><thead><tr><th>Driver</th><th>Type</th><th>Hiring status</th><th>File</th><th>Medical card</th><th>License</th><th></th></tr></thead><tbody>';
     h += rows.map(function (d) {
       var q = S.dqf[d.id], e = ev[d.id];
-      if (!q) return '<tr><td class="td-primary">' + esc(d.full_name) + '</td><td colspan="5" style="color:var(--text3);font-size:13px">Does this driver drive trucks that need a CDL (semis)? Choose No if hired only for box trucks, even if they hold a CDL.</td><td style="white-space:nowrap">' + btn('Yes, CDL work', 'DQF.quickSetup(\'' + d.id + '\',true)', 'action-btn') + ' ' + btn('No, box truck only', 'DQF.quickSetup(\'' + d.id + '\',false)') + '</td></tr>';
+      if (!q) return '<tr><td class="td-primary">' + esc(dupLabel(d)) + '</td><td colspan="5" style="color:var(--text3);font-size:13px">Does this driver drive trucks that need a CDL (semis)? Choose No if hired only for box trucks, even if they hold a CDL.</td><td style="white-space:nowrap">' + btn('Yes, CDL work', 'DQF.quickSetup(\'' + d.id + '\',true)', 'action-btn') + ' ' + btn('No, box truck only', 'DQF.quickSetup(\'' + d.id + '\',false)') + '</td></tr>';
       var med = e.items.filter(function (i) { return i.key === 'medical'; })[0], lic = e.items.filter(function (i) { return i.key === 'license'; })[0];
-      return '<tr><td class="td-primary">' + esc(d.full_name) + '</td><td>' + (e.cdl ? '<span class="tag tag-blue">CDL</span>' : '<span class="tag tag-muted">No CDL</span>') + '</td><td>' + clearPill(e) + '</td><td>' + (e.ended ? '<span class="tag tag-muted">Former</span>' : dot(e.worst) + e.pct + '% complete') + '</td><td>' + (med ? dot(med.status) + '<span style="font-size:12px">' + esc(med.detail.split(' (')[0]) + '</span>' : '—') + '</td><td>' + (lic ? dot(lic.status) + '<span style="font-size:12px">' + esc(lic.detail.split(' (')[0]) + '</span>' : '—') + '</td><td>' + btn('Open file', 'DQF.open(\'' + d.id + '\')', 'action-btn') + '</td></tr>';
+      return '<tr><td class="td-primary">' + esc(dupLabel(d)) + '</td><td>' + (e.cdl ? '<span class="tag tag-blue">CDL</span>' : '<span class="tag tag-muted">No CDL</span>') + '</td><td>' + clearPill(e) + '</td><td>' + (e.ended ? '<span class="tag tag-muted">Former</span>' : dot(e.worst) + e.pct + '% complete') + '</td><td>' + (med ? dot(med.status) + '<span style="font-size:12px">' + esc(med.detail.split(' (')[0]) + '</span>' : '—') + '</td><td>' + (lic ? dot(lic.status) + '<span style="font-size:12px">' + esc(lic.detail.split(' (')[0]) + '</span>' : '—') + '</td><td>' + btn('Open file', 'DQF.open(\'' + d.id + '\')', 'action-btn') + '</td></tr>';
     }).join('') || '<tr><td colspan="7"><div class="empty">No drivers yet</div></td></tr>';
     return h + '</tbody></table></div>';
   }
@@ -343,7 +343,7 @@
     var h = '<div class="dq-hint">Drug test reports that arrive by email show up here already filled in. Nothing is added to a driver until you confirm it.</div>';
     h += '<div class="panel" style="margin-bottom:16px"><div class="panel-header"><div class="panel-title">Waiting for you</div></div><div class="panel-body">';
     h += wait.length ? wait.map(function (x) {
-      var p = x.parsed || {}, r = rl[p.result] || ['Unclear', 'tag-orange'], name = x.driver_id ? driverName(x.driver_id) : '';
+      var p = x.parsed || {}, r = rl[p.result] || ['Unclear', 'tag-orange'], name = x.driver_id ? dupLabel(S.drivers.filter(function (z) { return z.id === x.driver_id; })[0] || { full_name: '' }) : '';
       var ok = x.status === 'new' && x.driver_id;
       var why = (p.problems || []).length ? '<div class="dq-hint" style="margin:4px 0 0;color:#e8a020">' + esc(p.problems.join('. ')) + '</div>' : '';
       return '<div class="dq-row"><div style="min-width:0"><span class="tag ' + r[1] + '">' + r[0] + '</span> <b>' + esc(name || p.name || 'Unknown driver') + '</b>' + (name ? '' : ' <span class="dq-hint">(not matched to a driver)</span>') + '<div class="dq-hint" style="margin:3px 0 0">' + esc(KIND_LABEL[p.kind] || p.reason || 'Reason not read') + ' · tested ' + (p.collection ? C.us(C.parse(p.collection)) : '—') + (p.verified ? ' · verified ' + C.us(C.parse(p.verified)) : '') + '</div>' + why + '</div><div style="white-space:nowrap">' + (x.file_path ? btn('View PDF', 'DQF.viewInbox(\'' + x.id + '\')') + ' ' : '') + (ok ? btn('Confirm', 'DQF.inboxConfirm(\'' + x.id + '\')', 'action-btn') + ' ' : '') + btn(ok ? 'Edit' : 'Fix and confirm', 'DQF.inboxFix(\'' + x.id + '\')', ok ? '' : 'action-btn') + ' ' + btn('Not a test', 'DQF.inboxDismiss(\'' + x.id + '\')') + '</div></div>';
@@ -370,6 +370,14 @@
     say(isViol ? 'Saved. This driver must stop driving now. Open the violation steps.' : 'Added to the driver file ✓', isViol ? 'error' : 'success');
     await refresh();
   }
+  // Name with the end of the license number, so two drivers with the same name can be told apart
+  function dupLabel(d) {
+    var nm = (d.full_name || '').trim().toLowerCase();
+    var same = S.drivers.filter(function (x) { return (x.full_name || '').trim().toLowerCase() === nm; }).length > 1;
+    if (!same) return d.full_name;
+    var ln = String(d.license_number || '').replace(/\s+/g, '');
+    return d.full_name + (ln ? ' (license ending ' + ln.slice(-4) + ')' : ' (no license number)') + (d.status && d.status !== 'active' ? ' · ' + d.status : '');
+  }
   async function inboxConfirm(id) {
     var x = S.inbox.filter(function (z) { return z.id === id; })[0]; if (!x || !x.driver_id) return; var p = x.parsed || {};
     var existing = S.tests.filter(function (t) { return t.driver_id === x.driver_id && t.test_kind === p.kind && t.test_date === (p.collection || p.verified) && t.substance === 'drug'; });
@@ -380,7 +388,7 @@
     var x = S.inbox.filter(function (z) { return z.id === id; })[0]; if (!x) return; var p = x.parsed || {};
     var cdl = activeDrivers().filter(function (d) { return (S.dqf[d.id] || {}).cdl_holder !== false; });
     var fields = [
-      { k: 'driver_id', label: 'Driver' + (p.name ? ' (report says: ' + p.name + ')' : ''), type: 'select', val: x.driver_id || '', opts: [['', 'Choose a driver']].concat(cdl.map(function (d) { return [d.id, d.full_name]; })), req: true },
+      { k: 'driver_id', label: 'Driver' + (p.name ? ' (report says: ' + p.name + ')' : ''), type: 'select', val: x.driver_id || '', opts: [['', 'Choose a driver']].concat(cdl.map(function (d) { return [d.id, dupLabel(d)]; })), req: true },
       { k: 'test_kind', label: 'Why was the test done?', type: 'select', val: p.kind || 'random', opts: TEST_KINDS },
       { k: 'test_date', label: 'Test date', type: 'date', val: p.collection || p.verified || todayIso(), req: true },
       { k: 'result', label: 'Result', type: 'select', val: p.result || 'pending', opts: RESULTS },
