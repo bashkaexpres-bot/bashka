@@ -152,21 +152,51 @@
   }
 
   /* Driving time with traffic. Falls back to an estimate if routing is blocked. */
+  async function routeNew(from, to) {
+    var lib = await g().importLibrary('routes');
+    var res = await lib.Route.computeRoutes({
+      origin: from, destination: to, travelMode: 'DRIVING',
+      routingPreference: 'TRAFFIC_AWARE', departureTime: new Date(),
+      fields: ['distanceMeters', 'durationMillis', 'staticDurationMillis']
+    });
+    var r = res && res.routes && res.routes[0];
+    if (!r || !r.distanceMeters) throw new Error('No route');
+    var ms = r.durationMillis || r.staticDurationMillis;
+    return { miles: r.distanceMeters / 1609.34, seconds: ms / 1000, etaMs: Date.now() + ms, estimate: false };
+  }
+
   function route(from, to) {
     return new Promise(function (resolve) {
       if (!g()) return resolve(estimate(from, to));
-      try {
-        new (g().DirectionsService)().route({
-          origin: from, destination: to, travelMode: 'DRIVING',
-          drivingOptions: { departureTime: new Date(), trafficModel: 'bestguess' }
-        }, function (r, st) {
-          if (st !== 'OK' || !r.routes[0]) return resolve(estimate(from, to));
-          var leg = r.routes[0].legs[0];
-          var sec = (leg.duration_in_traffic || leg.duration).value;
-          resolve({ miles: leg.distance.value / 1609.34, seconds: sec, etaMs: Date.now() + sec * 1000, estimate: false });
+      if (typeof g().importLibrary === 'function') {
+        var done = false;
+        var timer = setTimeout(function () { if (!done) { done = true; resolve(estimate(from, to)); } }, 12000);
+        routeNew(from, to).then(function (r) {
+          if (!done) { done = true; clearTimeout(timer); resolve(r); }
+        }).catch(function () {
+          // Routes API not available: try the old service, then fall back to an estimate
+          if (done) return;
+          legacyRoute(from, to, function (r) { if (!done) { done = true; clearTimeout(timer); resolve(r); } });
         });
-      } catch (e) { resolve(estimate(from, to)); }
+        return;
+      }
+      legacyRoute(from, to, resolve);
     });
+  }
+
+  function legacyRoute(from, to, resolve) {
+    if (!g()) return resolve(estimate(from, to));
+    try {
+      new (g().DirectionsService)().route({
+        origin: from, destination: to, travelMode: 'DRIVING',
+        drivingOptions: { departureTime: new Date(), trafficModel: 'bestguess' }
+      }, function (r, st) {
+        if (st !== 'OK' || !r.routes[0]) return resolve(estimate(from, to));
+        var leg = r.routes[0].legs[0];
+        var sec = (leg.duration_in_traffic || leg.duration).value;
+        resolve({ miles: leg.distance.value / 1609.34, seconds: sec, etaMs: Date.now() + sec * 1000, estimate: false });
+      });
+    } catch (e) { resolve(estimate(from, to)); }
   }
 
   function geocode(address) {
