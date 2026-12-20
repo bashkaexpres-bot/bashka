@@ -156,7 +156,7 @@
     var lib = await g().importLibrary('routes');
     var res = await lib.Route.computeRoutes({
       origin: from, destination: to, travelMode: 'DRIVING',
-      routingPreference: 'TRAFFIC_AWARE', departureTime: new Date(),
+      routingPreference: 'TRAFFIC_AWARE', departureTime: new Date(Date.now() + 60000),
       fields: ['distanceMeters', 'durationMillis', 'staticDurationMillis']
     });
     var r = res && res.routes && res.routes[0];
@@ -189,7 +189,7 @@
     try {
       new (g().DirectionsService)().route({
         origin: from, destination: to, travelMode: 'DRIVING',
-        drivingOptions: { departureTime: new Date(), trafficModel: 'bestguess' }
+        drivingOptions: { departureTime: new Date(Date.now() + 60000), trafficModel: 'bestguess' }
       }, function (r, st) {
         if (st !== 'OK' || !r.routes[0]) return resolve(estimate(from, to));
         var leg = r.routes[0].legs[0];
