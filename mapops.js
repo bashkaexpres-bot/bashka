@@ -201,6 +201,7 @@
     var t = S.sel ? truck(S.sel) : null;
     if (!t && !S.origin) { el.style.display = 'none'; return; }
     el.style.display = 'block';
+    if (S.sel !== S._shown) { S._shown = S.sel; var sd = document.getElementById('map-side'); if (sd && sd.style.display === 'none' && window.toggleMapSide) toggleMapSide(false); }
     var head = h('div', { style: 'display:flex;justify-content:space-between;align-items:center' });
     head.appendChild(h('b', { style: 'font-size:16px', text: t ? 'Truck ' + t.code : 'Selected spot' }));
     head.appendChild(btn('✕', close, 'padding:3px 8px'));
