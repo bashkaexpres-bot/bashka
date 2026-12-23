@@ -63,7 +63,7 @@
       });
       if (r.error) throw new Error(/does not exist|relation|schema cache/i.test(r.error.message) ? 'Breakdown alerts are not set up yet. Call dispatch.' : r.error.message);
       D.sent = true;
-      run(NB.KINDS[3]); // show towing first
+      run(NB.KINDS.filter(function (k) { return k.id === 'tow'; })[0] || NB.KINDS[0]); // show towing first
     } catch (e) { D.err = (e && e.message) || 'Could not send'; }
     D.sending = false; render();
   }

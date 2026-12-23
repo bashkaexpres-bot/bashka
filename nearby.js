@@ -9,6 +9,7 @@
     { id: 'mech',    label: 'Mechanic',     icon: '🔧', q: 'diesel truck mechanic' },
     { id: 'repair',  label: 'Truck repair', icon: '🚛', q: 'semi truck repair' },
     { id: 'tow',     label: 'Towing',       icon: '🛻', q: 'heavy duty towing' },
+    { id: 'road',    label: 'Roadside service', icon: '🆘', q: 'mobile truck roadside assistance' },
     { id: 'stop',    label: 'Truck stop',   icon: '⛽', q: 'truck stop' },
     { id: 'fuel',    label: 'Diesel fuel',  icon: '🟢', q: 'diesel fuel station' }
   ];
