@@ -7,10 +7,15 @@ function nice(iso) { const d = new Date(iso + 'T12:00:00Z'); return DAYS[d.getUT
 
 // data = { assigned:[{driver,route,edited}], idle_drivers:[name], unassigned_routes:[{route,customer,pickup}], waiting_shipments:n }
 function compose(data, iso, portal) {
-  const a = data.assigned || [], un = data.unassigned_routes || [], idle = data.idle_drivers || [], w = +data.waiting_shipments || 0;
-  const subject = "Tonight's routes (" + nice(iso) + '): ' + a.length + ' assigned' + (un.length ? ', ' + un.length + ' NOT assigned' : ', all covered');
+  const seen = {};
+  const a = (data.assigned || []).filter((x) => { const k = x.driver + '|' + x.route; if (seen[k]) return false; seen[k] = 1; return true; });
+  const isFri = new Date(iso + 'T12:00:00Z').getUTCDay() === 5;
+  const all = (data.unassigned_routes || []).filter((x) => isFri || !/friday only/i.test(x.route || ''));
+  const un = all.filter((x) => x.pickup), other = all.filter((x) => !x.pickup); // routes with no pickup time are listed separately
+  const idle = data.idle_drivers || [], w = +data.waiting_shipments || 0;
+  const subject = "Tonight's routes (" + nice(iso) + '): ' + a.length + ' assigned' + (un.length ? ', ' + un.length + ' NOT assigned' : ', all timed routes covered');
   const L = [];
-  L.push(un.length ? 'ACTION: ' + un.length + ' route' + (un.length === 1 ? ' has' : 's have') + ' no driver yet.' : 'Every route has a driver.');
+  L.push(un.length ? 'ACTION: ' + un.length + ' route' + (un.length === 1 ? ' has' : 's have') + ' no driver yet.' : 'Every route with a pickup time has a driver.');
   L.push('');
   L.push('=== ASSIGNED (' + a.length + ') ===');
   if (!a.length) L.push('  Nobody is assigned to a route.');
@@ -20,6 +25,7 @@ function compose(data, iso, portal) {
   L.push('=== NOT ASSIGNED (' + un.length + ') ===');
   if (!un.length) L.push('  None.');
   un.forEach((x) => L.push('  [NEEDS DRIVER] ' + x.route + (x.customer ? ' - ' + x.customer : '') + (x.pickup ? ' - pickup ' + x.pickup : '')));
+  if (other.length) { L.push(''); L.push('Also no driver (no pickup time set, may not run today): ' + other.map((x) => x.route).join('; ')); }
   if (idle.length) { L.push(''); L.push('Drivers with no route today: ' + idle.join(', ')); }
   if (w) { L.push(''); L.push(w + ' shipment' + (w === 1 ? ' is' : 's are') + ' still waiting for a driver in Shipments (use Assign, or Bulk assign).'); }
   L.push(''); L.push('Open the portal: ' + portal);
