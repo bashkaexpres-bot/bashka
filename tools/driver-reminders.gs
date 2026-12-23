@@ -45,3 +45,18 @@ function setupRouteNight() {
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'sendRouteNight') ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger('sendRouteNight').timeBased().everyDays(1).atHour(0).nearMinute(10).create();
 }
+
+// ---- Breakdown alerts to the phone (emails each new breakdown within about a minute) ----
+const BREAKDOWN_ENDPOINT = 'https://bashka-three.vercel.app/api/breakdown-alert';
+function checkBreakdowns() {
+  const secret = PropertiesService.getScriptProperties().getProperty('REMINDER_SECRET');
+  if (!secret) throw new Error('Add the REMINDER_SECRET script property first.');
+  const r = UrlFetchApp.fetch(BREAKDOWN_ENDPOINT, { method: 'get', headers: { 'x-reminder-secret': secret }, muteHttpExceptions: true });
+  if (r.getResponseCode() !== 200) return; // stay quiet; it tries again next minute
+  const o = JSON.parse(r.getContentText());
+  (o.emails || []).forEach(function (m) { MailApp.sendEmail(SEND_TO, m.subject, m.text); });
+}
+function setupBreakdowns() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'checkBreakdowns') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('checkBreakdowns').timeBased().everyMinutes(1).create();
+}
