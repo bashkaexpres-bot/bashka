@@ -16,6 +16,11 @@
       "schedule": "0 6 * * *"
     }
   ],
+  "rewrites": [
+    { "source": "/api/push-key", "destination": "/api/portal?fn=push-key" },
+    { "source": "/api/fmcsa-updates", "destination": "/api/portal?fn=fmcsa-updates" },
+    { "source": "/api/truck-history", "destination": "/api/portal?fn=truck-history" }
+  ],
   "headers": [
     {
       "source": "/(.*)",
