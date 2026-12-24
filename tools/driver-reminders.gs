@@ -60,3 +60,34 @@ function setupBreakdowns() {
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'checkBreakdowns') ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger('checkBreakdowns').timeBased().everyMinutes(1).create();
 }
+
+// ---- Weather alerts (National Weather Service) for the 11 empty-return cities ----
+// Evening summary at 5 PM, and an urgent email within 15 minutes of any new storm warning. Paste, Save, run setupWeather once.
+const WEATHER_ENDPOINT = 'https://bashka-three.vercel.app/api/weather-alert';
+function weatherFetch_(mode) {
+  const secret = PropertiesService.getScriptProperties().getProperty('REMINDER_SECRET');
+  if (!secret) throw new Error('Add the REMINDER_SECRET script property first.');
+  const r = UrlFetchApp.fetch(WEATHER_ENDPOINT + '?mode=' + mode, { method: 'get', headers: { 'x-reminder-secret': secret }, muteHttpExceptions: true });
+  return r.getResponseCode() === 200 ? JSON.parse(r.getContentText()) : null;
+}
+function weatherDigest() {
+  const o = weatherFetch_('digest');
+  if (o) (o.emails || []).forEach(function (m) { MailApp.sendEmail(SEND_TO, m.subject, m.text); });
+}
+function weatherCheck() {
+  const o = weatherFetch_('check');
+  if (!o) return;
+  const props = PropertiesService.getScriptProperties();
+  const seen = JSON.parse(props.getProperty('WEATHER_SEEN') || '[]');
+  (o.emails || []).forEach(function (m) {
+    if (seen.indexOf(m.id) > -1) return;
+    MailApp.sendEmail(SEND_TO, m.subject, m.text);
+    seen.push(m.id);
+  });
+  props.setProperty('WEATHER_SEEN', JSON.stringify(seen.slice(-200)));
+}
+function setupWeather() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { const f = t.getHandlerFunction(); if (f === 'weatherDigest' || f === 'weatherCheck') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('weatherDigest').timeBased().atHour(17).everyDays(1).create();
+  ScriptApp.newTrigger('weatherCheck').timeBased().everyMinutes(15).create();
+}
