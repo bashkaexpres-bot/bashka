@@ -2356,14 +2356,14 @@ window.loadPod=async function(){
     try{const rr=await sb.rpc('admin_list_payroll_routes');(rr.data||[]).forEach(x=>{podRoutes[x.id]=x.name;});}catch(e){}
   }
   podRows=rows.map(x=>{
-    const j=jobs[x.job_id]||{},notes=x.notes||'',m=notes.match(/Received by:\s*(.+)/i),all=x.photos||[],sm=notes.match(/^Signed at:\s*(.+)$/im),lm=notes.match(/^Location:\s*(.+)$/im),rd=j.scheduled_time||j.assigned_at||j.created_at;
+    const j=jobs[x.job_id]||{},notes=x.notes||'',m=notes.match(/Received by:\s*(.+)/i),all=x.photos||[],sm=notes.match(/^Signed at:\s*(.+)$/im),lm=notes.match(/^Location:\s*(.+)$/im),pm=notes.match(/^Pieces:\s*(.+)$/im),cm=notes.match(/^Condition:\s*(.+)$/im),fm=notes.match(/^Reference:\s*(.+)$/im),rd=j.scheduled_time||j.assigned_at||j.created_at;
     return {
       id:x.id,job:j.job_number||'',customer:j.customer_name||'',pickup:j.pickup_address||'',drop:j.drop_address||'',
       route:(j.route_id&&podRoutes[j.route_id])||'No route',
       driver:(x.drivers&&x.drivers.full_name)||'',
-      at:new Date(sm?sm[1]:x.created_at),runDate:rd?new Date(rd):null,location:lm?lm[1].trim():'',
+      at:new Date(sm?sm[1]:x.created_at),runDate:rd?new Date(rd):null,location:lm?lm[1].trim():'',pieces:pm?pm[1].trim():'',condition:cm?cm[1].trim():'',reference:fm?fm[1].trim():'',
       recipient:m?m[1].trim():'',
-      notes:notes.replace(/^(Received by|Signed at|Location):.*\n?/gim,'').trim(),
+      notes:notes.replace(/^(Received by|Signed at|Location|Pieces|Condition|Reference):.*\n?/gim,'').trim(),
       photos:all.filter(p=>!SIG_RE.test(p)),
       sigs:all.filter(p=>SIG_RE.test(p))
     };
@@ -2417,6 +2417,7 @@ async function podRender(){
       +'<div class="pod-head"><span class="pod-job">'+escHtml(x.job||'—')+'</span><span class="tag tag-blue">'+escHtml(x.route)+'</span><span class="pod-when">'+escHtml(x.at.toLocaleString([], {dateStyle:'medium',timeStyle:'short'}))+'</span></div>'
       +(who?'<div class="pod-meta">'+who+'</div>':'')
       +((x.pickup||x.drop)?'<div class="pod-addr">'+escHtml(x.pickup||'—')+' → '+escHtml(x.drop||'—')+'</div>':'')
+      +((x.pieces||x.condition||x.reference)?'<div class="pod-meta">'+escHtml([x.pieces?x.pieces+' pieces':'',x.condition,x.reference?'Ref '+x.reference:''].filter(Boolean).join(' · '))+'</div>':'')
       +(x.location?'<div class="pod-addr">📍 '+escHtml(x.location)+'</div>':'')
       +'<div><button class="action-btn action-btn-sm" onclick="podPdf(\''+escHtml(x.id)+'\',this)">⬇ POD (PDF)</button></div>'
       +(x.notes?'<div class="pod-meta" style="white-space:pre-line">'+escHtml(x.notes)+'</div>':'')
@@ -2427,9 +2428,9 @@ async function podRender(){
 }
 
 function podCsv(){
-  const head=['Job #','Route','Customer','Driver','Pickup','Dropoff','Delivered','Signed by','Location','Notes','Photos','Signature'];
+  const head=['Job #','Route','Customer','Driver','Pickup','Dropoff','Delivered','Signed by','Pieces','Condition','Reference','Location','Notes','Photos','Signature'];
   const lines=[head.join(',')];
-  podFiltered.forEach(x=>lines.push([x.job,x.route,x.customer,x.driver,x.pickup,x.drop,x.at.toLocaleString(),x.recipient,x.location,x.notes,x.photos.length,x.sigs.length?'Yes':'No'].map(csvCell).join(',')));
+  podFiltered.forEach(x=>lines.push([x.job,x.route,x.customer,x.driver,x.pickup,x.drop,x.at.toLocaleString(),x.recipient,x.pieces,x.condition,x.reference,x.location,x.notes,x.photos.length,x.sigs.length?'Yes':'No'].map(csvCell).join(',')));
   return '﻿'+lines.join('\r\n');
 }
 function podDownload(blob,name){
