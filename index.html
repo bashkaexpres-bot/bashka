@@ -2368,6 +2368,25 @@ window.loadPod=async function(){
       sigs:all.filter(p=>SIG_RE.test(p))
     };
   });
+  // completed runs that never got a signed POD: listed from the run record, clearly unsigned
+  let dq=sb.from('jobs').select('id,job_number,customer_name,pickup_address,drop_address,route_id,scheduled_time,assigned_at,created_at,delivered_at,drivers(full_name)').eq('status','delivered').order('delivered_at',{ascending:false}).limit(2000);
+  if(r.from)dq=dq.gte('delivered_at',r.from.toISOString());
+  if(r.to)dq=dq.lt('delivered_at',r.to.toISOString());
+  const done=await dq;
+  if(req!==podReq)return;
+  if(done.error){toast('Could not load past runs: '+done.error.message,'error');}
+  const past=done.data||[],signed=new Set();
+  for(let i=0;i<past.length;i+=80){
+    const sr=await sb.from('trip_inspections').select('job_id').eq('type','proof_of_delivery').in('job_id',past.slice(i,i+80).map(j=>j.id));
+    if(sr.error){past.length=0;toast('Could not check past runs: '+sr.error.message,'error');break;}
+    (sr.data||[]).forEach(x=>signed.add(x.job_id));
+  }
+  if(req!==podReq)return;
+  past.filter(j=>!signed.has(j.id)).forEach(j=>{
+    const rd=j.scheduled_time||j.assigned_at||j.created_at,at=new Date(j.delivered_at||rd);
+    podRows.push({id:'job-'+j.id,unsigned:true,job:j.job_number||'',customer:j.customer_name||'',pickup:j.pickup_address||'',drop:j.drop_address||'',route:(j.route_id&&podRoutes[j.route_id])||'No route',driver:(j.drivers&&j.drivers.full_name)||'',at,runDate:rd?new Date(rd):at,recipient:'',notes:'',location:'',pieces:'',condition:'',reference:'',photos:[],sigs:[]});
+  });
+  podRows.sort((a,b)=>b.at-a.at);
   const sel=$('pod-route'),keep=sel.value;
   const names=[...new Set(podRows.map(x=>x.route))].sort((a,b)=>a.localeCompare(b));
   sel.innerHTML='<option value="">All routes</option>'+names.map(n=>'<option value="'+escHtml(n)+'">'+escHtml(n)+'</option>').join('');
@@ -2414,7 +2433,7 @@ async function podRender(){
     const sig=p=>podUrls[p]?'<a href="'+escHtml(podUrls[p])+'" target="_blank" rel="noopener"><img class="pod-sig" loading="lazy" src="'+escHtml(podUrls[p])+'" alt="Signature"></a>':'<span style="font-size:11px;color:var(--red)">Signature unavailable</span>';
     const who=[x.customer,x.driver?'Driver: '+x.driver:'',x.recipient?'Signed by: '+x.recipient:''].filter(Boolean).map(escHtml).join(' · ');
     return '<div class="pod-card">'
-      +'<div class="pod-head"><span class="pod-job">'+escHtml(x.job||'—')+'</span><span class="tag tag-blue">'+escHtml(x.route)+'</span><span class="pod-when">'+escHtml(x.at.toLocaleString([], {dateStyle:'medium',timeStyle:'short'}))+'</span></div>'
+      +'<div class="pod-head"><span class="pod-job">'+escHtml(x.job||'—')+'</span><span class="tag tag-blue">'+escHtml(x.route)+'</span>'+(x.unsigned?'<span class="tag tag-orange">Not signed</span>':'')+'<span class="pod-when">'+escHtml(x.at.toLocaleString([], {dateStyle:'medium',timeStyle:'short'}))+'</span></div>'
       +(who?'<div class="pod-meta">'+who+'</div>':'')
       +((x.pickup||x.drop)?'<div class="pod-addr">'+escHtml(x.pickup||'—')+' → '+escHtml(x.drop||'—')+'</div>':'')
       +((x.pieces||x.condition||x.reference)?'<div class="pod-meta">'+escHtml([x.pieces?x.pieces+' pieces':'',x.condition,x.reference?'Ref '+x.reference:''].filter(Boolean).join(' · '))+'</div>':'')
@@ -2466,8 +2485,7 @@ function podLoadJsZip(){
 window.podExportZip=async function(){
   if(!podFiltered.length){toast('Nothing to export','error');return;}
   const total=podFiltered.reduce((n,x)=>n+x.photos.length+x.sigs.length,0);
-  if(!total){toast('No photos in this list','error');return;}
-  if(!confirm('Download '+podFiltered.length+' POD(s) with '+total+' photo and signature files as one ZIP? Large lists can take a few minutes. Keep this page open.'))return;
+    if(!confirm('Download '+podFiltered.length+' POD(s) with '+total+' photo and signature files as one ZIP? Large lists can take a few minutes. Keep this page open.'))return;
   const btn=$('pod-zip-btn');btn.disabled=true;
   try{
     btn.textContent='Preparing...';

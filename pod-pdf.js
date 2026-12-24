@@ -71,12 +71,12 @@
     bar('SHIPMENT DETAILS', L, y, W);
     y += 18;
     cell('ROUTE / CUSTOMER', pod.customer || pod.route, L, y, W * 0.4, 40);
-    cell('PO / BOL NO.', pod.reference, L + W * 0.4, y, W * 0.25, 40);
-    cell('PIECES / PALLETS', pod.pieces, L + W * 0.65, y, W * 0.17, 40);
-    cell('CONDITION', pod.condition, L + W * 0.82, y, W * 0.18, 40);
+    cell('PO / BOL NO.', pod.reference || ' ', L + W * 0.4, y, W * 0.25, 40);
+    cell('PIECES / PALLETS', pod.pieces || ' ', L + W * 0.65, y, W * 0.17, 40);
+    cell('CONDITION', pod.condition || ' ', L + W * 0.82, y, W * 0.18, 40);
     y += 50;
 
-    var notes = wrap(pod.notes || 'None', W - 16, 10);
+    var notes = wrap(pod.notes || (pod.unsigned ? ' ' : 'None'), W - 16, 10);
     var nh = Math.max(40, notes.length * 12 + 26);
     if (y + nh > 470) { notes = notes.slice(0, 12); nh = notes.length * 12 + 26; }
     box(L, y, W, nh);
@@ -87,16 +87,17 @@
     bar('RECEIVER CONFIRMATION', L, y, W);
     y += 18;
     box(L, y, W, 24);
-    text('Received the shipment described above in good order and condition, except as noted.', L + 8, y + 15, 9.5);
+    if (pod.unsigned) text('NOT SIGNED - no receiver signature on file. Run marked delivered ' + pod.at.toLocaleString() + '.', L + 8, y + 15, 9.5, true, RED);
+    else text('Received the shipment described above in good order and condition, except as noted.', L + 8, y + 15, 9.5);
     y += 24;
-    cell('PRINTED NAME', pod.recipient, L, y, W / 2, 40);
-    cell('DATE AND TIME SIGNED', pod.at.toLocaleString(), L + W / 2, y, W / 2, 40);
+    cell('PRINTED NAME', pod.unsigned ? ' ' : pod.recipient, L, y, W / 2, 40);
+    cell('DATE AND TIME SIGNED', pod.unsigned ? ' ' : pod.at.toLocaleString(), L + W / 2, y, W / 2, 40);
     y += 40;
     box(L, y, W, 84);
     text('SIGNATURE', L + 8, y + 13, 7.5, true, GREY);
     if (pod.sigs.length) fit(doc, await image(urlFor(pod.sigs[0])), L + 90, y + 5, 280, 74);
     y += 84;
-    cell('GPS LOCATION AT SIGNING', pod.location || 'Not available', L, y, W, 40);
+    cell('GPS LOCATION AT SIGNING', pod.location || (pod.unsigned ? ' ' : 'Not available'), L, y, W, 40);
     y += 56;
 
     for (var i = 0; i < pod.photos.length; i++) {
@@ -114,7 +115,7 @@
     var pages = doc.getNumberOfPages();
     for (var n = 1; n <= pages; n++) {
       doc.setPage(n);
-      text('Electronically signed delivery record', L, 768, 8, false, GREY);
+      text(pod.unsigned ? 'Delivery record from dispatch - unsigned' : 'Electronically signed delivery record', L, 768, 8, false, GREY);
       text('Page ' + n + ' of ' + pages, R, 768, 8, false, GREY, { align: 'right' });
     }
     return doc;
