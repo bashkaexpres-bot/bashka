@@ -61,7 +61,7 @@
     y += 22;
 
     var half = (W - 10) / 2;
-    [['PICKUP (SHIPPER)', pod.pickup, L], ['DELIVERY (CONSIGNEE)', pod.drop, L + half + 10]].forEach(function (p) {
+    [['PICKUP (SHIPPER)', [pod.shipper, pod.pickup].filter(Boolean).join('\n'), L], ['DELIVERY (CONSIGNEE)', [pod.consignee, pod.drop].filter(Boolean).join('\n'), L + half + 10]].forEach(function (p) {
       bar(p[0], p[2], y, half);
       box(p[2], y + 18, half, 46);
       text(wrap(p[1], half - 16, 10.5).slice(0, 3), p[2] + 8, y + 34, 10.5);
@@ -74,6 +74,9 @@
     cell('PO / BOL NO.', pod.reference || ' ', L + W * 0.4, y, W * 0.25, 40);
     cell('PIECES / PALLETS', pod.pieces || ' ', L + W * 0.65, y, W * 0.17, 40);
     cell('CONDITION', pod.condition || ' ', L + W * 0.82, y, W * 0.18, 40);
+    y += 40;
+    cell('DESCRIPTION OF FREIGHT', pod.freight || ' ', L, y, W * 0.75, 40);
+    cell('WEIGHT', pod.weight || ' ', L + W * 0.75, y, W * 0.25, 40);
     y += 50;
 
     var notes = wrap(pod.notes || (pod.unsigned ? ' ' : 'None'), W - 16, 10);
