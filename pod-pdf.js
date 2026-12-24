@@ -86,10 +86,11 @@
 
     bar('RECEIVER CONFIRMATION', L, y, W);
     y += 18;
-    box(L, y, W, 24);
-    if (pod.unsigned) text('NOT SIGNED - no receiver signature on file. Run marked delivered ' + pod.at.toLocaleString() + '.', L + 8, y + 15, 9.5, true, RED);
-    else text('Received the shipment described above in good order and condition, except as noted.', L + 8, y + 15, 9.5);
-    y += 24;
+    if (!pod.unsigned) {
+      box(L, y, W, 24);
+      text('Received the shipment described above in good order and condition, except as noted.', L + 8, y + 15, 9.5);
+      y += 24;
+    }
     cell('PRINTED NAME', pod.unsigned ? ' ' : pod.recipient, L, y, W / 2, 40);
     cell('DATE AND TIME SIGNED', pod.unsigned ? ' ' : pod.at.toLocaleString(), L + W / 2, y, W / 2, 40);
     y += 40;
