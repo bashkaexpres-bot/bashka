@@ -152,7 +152,7 @@
       return { cells: [h('b', { text: t.unit_number || '—' }), t.type || t.trailer_type || '—', t.status || '—', t.plate || t.license_plate || '—', pill('No location yet', '#6b7280')] };
     });
     var body = h('div');
-    body.appendChild(note('Trailer locations are not on the map yet. Motive trailer trackers do not send their location to us. We are waiting on Motive support to enable it.'));
+    body.appendChild(note('Trailer locations are not on the map yet. No trackers are installed in the trailers.'));
     if (rows.length) body.appendChild(table(['Unit', 'Type', 'Status', 'Plate', 'Location'], rows));
     wrapPanel('Assets (' + rows.length + ')', body);
   }
@@ -171,41 +171,119 @@
     wrapPanel('Trips (latest ' + rows.length + ')', rows.length ? table(['Job', 'Customer', 'Status', 'Route', 'Driver', 'Started', 'Delivered'], rows) : note('No trips yet.'));
   }
 
-  /* ---------- History (driver phone breadcrumb trail) ---------- */
+  /* ---------- History (Motive truck GPS: drives, stops, playback) ---------- */
+  var LIMIT = 70;
+  var field = 'padding:9px;border:1px solid var(--border);border-radius:8px;background:transparent;color:var(--text);font-size:13px';
+  function dur(m) { m = Math.round(m); return m < 60 ? m + 'm' : Math.floor(m / 60) + 'h ' + (m % 60) + 'm'; }
+  function clock(iso) { return new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Chicago' }); }
+  function today() { return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(new Date()); }
+  function button(text, fn, main) { return h('button', { type: 'button', text: text, onclick: fn, style: main ? 'padding:9px 16px;border-radius:8px;border:0;background:#2563eb;color:#fff;font-weight:700;cursor:pointer' : field + ';cursor:pointer' }); }
+  function dot(pos, color, scale, label, title) {
+    var m = new google.maps.Marker({ position: pos, map: hist.map, title: title, label: label ? { text: label, color: '#fff', fontSize: '11px', fontWeight: '700' } : null,
+      icon: { path: google.maps.SymbolPath.CIRCLE, scale: scale, fillColor: color, fillOpacity: 1, strokeColor: '#fff', strokeWeight: 2 } });
+    hist.marks.push(m); return m;
+  }
+  function csv(data, unit, date) {
+    var q = function (v) { v = String(v == null ? '' : v); if (/^[=+\-@]/.test(v)) v = "'" + v; return '"' + v.replace(/"/g, '""') + '"'; };
+    var lines = [['Truck', 'Date', 'Type', 'From', 'To', 'Minutes', 'Miles', 'Top mph', 'Place']].concat(data.events.map(function (e) {
+      return [unit, date, e.type, clock(e.from), clock(e.to), Math.round(e.mins), e.miles == null ? '' : e.miles.toFixed(1), e.top || '', e.place || data.points[e.b].place || ''];
+    })).map(function (r) { return r.map(q).join(','); });
+    var a = h('a', { href: URL.createObjectURL(new Blob([lines.join('\r\n')], { type: 'text/csv' })), download: 'truck-' + unit + '-' + date + '.csv' });
+    document.body.appendChild(a); a.click(); a.remove();
+  }
   async function vHistory() {
-    var dr = await sb.from('drivers').select('id,full_name').order('full_name');
-    var body = h('div', { style: 'padding:12px' });
-    var sel = h('select', { style: 'padding:9px;border:1px solid var(--border);border-radius:8px;background:transparent;color:var(--text);font-size:13px' },
-      [h('option', { value: '', text: 'Choose a driver' })].concat((dr.data || []).map(function (d) { return h('option', { value: d.id, text: d.full_name }); })));
-    var day = h('input', { type: 'date', style: 'padding:9px;border:1px solid var(--border);border-radius:8px;background:transparent;color:var(--text);font-size:13px' });
-    var d0 = new Date(); d0.setMinutes(d0.getMinutes() - d0.getTimezoneOffset()); day.value = d0.toISOString().slice(0, 10);
-    var out = h('div', { style: 'margin-top:10px;font-size:13px;color:var(--text3)', text: 'Pick a driver and a day to see where the phone traveled.' });
-    var mapDiv = h('div', { style: 'height:520px;border-radius:12px;margin-top:10px;display:none' });
-    var go = h('button', { type: 'button', text: 'Show route', style: 'padding:9px 16px;border-radius:8px;border:0;background:#2563eb;color:#fff;font-weight:700;cursor:pointer' });
-    go.onclick = async function () {
-      if (!sel.value) { out.textContent = 'Choose a driver first.'; return; }
-      out.textContent = 'Loading…';
-      var a = new Date(day.value + 'T00:00:00'), b = new Date(day.value + 'T23:59:59.999');
-      var r = await sb.from('location_pings').select('lat,lng,timestamp').eq('driver_id', sel.value).gte('timestamp', a.toISOString()).lte('timestamp', b.toISOString()).order('timestamp', { ascending: true }).limit(5000);
-      if (r.error) { out.textContent = 'Could not load: ' + r.error.message; return; }
-      var pts = r.data || [];
-      if (pts.length < 2) { out.textContent = 'No route saved for that driver on that day.'; mapDiv.style.display = 'none'; return; }
-      var mi = 0; for (var i = 1; i < pts.length; i++) mi += NB.miles(pts[i - 1], pts[i]);
-      out.textContent = pts.length + ' points · ' + mi.toFixed(0) + ' mi · ' + when(pts[0].timestamp) + ' to ' + when(pts[pts.length - 1].timestamp) + ' (driver phone GPS)';
-      mapDiv.style.display = 'block';
-      await loadGoogleMapsScript();
-      if (!hist.map) hist.map = new google.maps.Map(mapDiv, { center: { lat: pts[0].lat, lng: pts[0].lng }, zoom: 10, mapTypeId: 'hybrid', gestureHandling: 'greedy', streetViewControl: false, maxZoom: 21 });
-      if (hist.line) hist.line.setMap(null); hist.marks.forEach(function (m) { m.setMap(null); }); hist.marks = [];
-      var path = pts.map(function (p) { return { lat: p.lat, lng: p.lng }; });
-      hist.line = new google.maps.Polyline({ path: path, map: hist.map, strokeColor: '#ff2d95', strokeWeight: 4, strokeOpacity: .95 });
-      var bnd = new google.maps.LatLngBounds(); path.forEach(function (p) { bnd.extend(p); }); hist.map.fitBounds(bnd, 50);
-      [[path[0], '#16a34a', 'Start ' + when(pts[0].timestamp)], [path[path.length - 1], '#b91c1c', 'End ' + when(pts[pts.length - 1].timestamp)]].forEach(function (m) {
-        hist.marks.push(new google.maps.Marker({ position: m[0], map: hist.map, title: m[2], icon: { path: google.maps.SymbolPath.CIRCLE, scale: 9, fillColor: m[1], fillOpacity: 1, strokeColor: '#fff', strokeWeight: 2 } }));
+    var tr = await sb.from('vehicles').select('id,unit_number').order('unit_number');
+    var sel = h('select', { style: field }, [h('option', { value: '', text: 'Choose a truck' })].concat((tr.data || []).map(function (v) { return h('option', { value: v.id, text: 'Truck ' + v.unit_number }); })));
+    var day = h('input', { type: 'date', style: field, value: today(), max: today() });
+    day.value = today();
+    var out = h('div', { style: 'margin-top:10px;font-size:13px;color:var(--text3)', text: 'Pick a truck and a day.' });
+    var cards = h('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;margin-top:10px' });
+    var list = h('div', { style: 'flex:1 1 260px;max-height:520px;overflow-y:auto' });
+    var mapDiv = h('div', { style: 'flex:3 1 340px;height:520px;border-radius:12px' });
+    var split = h('div', { style: 'display:none;flex-wrap:wrap;gap:10px;margin-top:10px' }, [list, mapDiv]);
+    var slider = h('input', { type: 'range', min: '0', max: '0', value: '0', style: 'flex:1;min-width:160px' });
+    var readout = h('div', { style: 'font-size:13px;min-width:200px;color:var(--text)' });
+    var playBtn = button('▶ Play', function () { playing() ? stop() : play(); });
+    var bar2 = h('div', { style: 'display:none;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px' }, [playBtn, slider, readout]);
+    var data = null, truckMark = null, timer = null, seq = 0;
+    function playing() { return timer !== null; }
+    function stop() { clearInterval(timer); timer = null; playBtn.textContent = '▶ Play'; }
+    function at(i) {
+      var p = data.points[i]; if (!p) return;
+      slider.value = i; truckMark.setPosition({ lat: p.lat, lng: p.lng });
+      readout.textContent = clock(p.t) + (p.speed == null ? '' : ' · ' + Math.round(p.speed) + ' mph') + (p.place ? ' · ' + p.place : '');
+    }
+    function play() {
+      if (+slider.value >= data.points.length - 1) at(0);
+      playBtn.textContent = '❚❚ Pause';
+      var step = Math.max(1, Math.round(data.points.length / 300));
+      timer = setInterval(function () {
+        var i = Math.min(+slider.value + step, data.points.length - 1);
+        if (!slider.isConnected) return stop();
+        at(i); if (i === data.points.length - 1) stop();
+      }, 100);
+    }
+    slider.oninput = function () { stop(); at(+slider.value); };
+    function focus(e) {
+      var b = new google.maps.LatLngBounds();
+      data.points.slice(e.a, e.b + 1).forEach(function (p) { b.extend({ lat: p.lat, lng: p.lng }); });
+      stop(); at(e.a);
+      if (e.type === 'stop') { hist.map.setCenter({ lat: e.lat, lng: e.lng }); hist.map.setZoom(17); } else hist.map.fitBounds(b, 50);
+    }
+    async function load() {
+      var mine = ++seq; stop(); data = null;
+      cards.textContent = ''; list.textContent = ''; split.style.display = 'none'; bar2.style.display = 'none';
+      if (!sel.value) { out.textContent = 'Choose a truck first.'; return; }
+      out.textContent = 'Loading from Motive…';
+      var j;
+      try {
+        var s = await sb.auth.getSession();
+        var r = await fetch('/api/truck-history?vehicle_id=' + encodeURIComponent(sel.value) + '&date=' + day.value, { headers: { Authorization: 'Bearer ' + s.data.session.access_token } });
+        j = await r.json().catch(function () { return {}; });
+        if (!r.ok) throw new Error(j.message || j.error || ('Error ' + r.status));
+      } catch (e) { if (mine === seq) out.textContent = 'Could not load: ' + e.message; return; }
+      if (mine !== seq) return;
+      data = HISTORY.analyze(j.points || [], LIMIT);
+      if (data.points.length < 2) { out.textContent = 'Motive has no route for that truck on that day.'; return; }
+      var T = data.totals, unit = j.unit;
+      out.textContent = 'Truck ' + unit + ' · ' + j.source + ' · ' + data.points.length + ' GPS points (Central time)';
+      [['Miles', T.miles.toFixed(0)], ['Driving', dur(T.driveMins)], ['Stopped', dur(T.stopMins)], ['Stops', T.stops], ['Top speed', T.top ? T.top + ' mph' : '—'], ['Points over ' + LIMIT, T.overLimit]].forEach(function (c) {
+        cards.appendChild(h('div', { style: 'padding:8px 14px;border:1px solid var(--border);border-radius:10px;min-width:90px' }, [h('div', { text: c[0], style: 'font-size:11px;color:var(--text3);text-transform:uppercase' }), h('div', { text: String(c[1]), style: 'font-size:18px;font-weight:800;color:var(--text)' })]));
       });
-    };
-    body.appendChild(h('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;align-items:center' }, [sel, day, go]));
-    body.appendChild(out); body.appendChild(mapDiv);
-    body.appendChild(note('Route history comes from each driver\'s phone. History for the truck\'s own Motive GPS needs saving, which I can add next.'));
+      cards.appendChild(button('Download CSV', function () { csv(data, unit, day.value); }));
+      var n = 0;
+      data.events.forEach(function (e) {
+        if (e.type === 'stop') e.n = ++n;
+        var title = e.type === 'stop' ? 'Stop ' + e.n + ' · ' + dur(e.mins) : e.type === 'drive' ? 'Drove ' + e.miles.toFixed(1) + ' mi · ' + dur(e.mins) : 'No signal · ' + dur(e.mins);
+        var color = e.type === 'stop' ? (e.mins >= 60 ? '#b91c1c' : '#d97706') : e.type === 'drive' ? '#16a34a' : '#6b7280';
+        var place = e.type === 'stop' ? e.place : e.type === 'drive' ? 'Top ' + e.top + ' mph' : '';
+        list.appendChild(h('div', { style: 'padding:10px;border-left:4px solid ' + color + ';border-bottom:1px solid var(--border);cursor:pointer', onclick: function () { focus(e); } }, [
+          h('div', { text: title, style: 'font-weight:700;color:var(--text);font-size:13px' }),
+          h('div', { text: clock(e.from) + ' – ' + clock(e.to), style: 'font-size:12px;color:var(--text3)' }),
+          place ? h('div', { text: place, style: 'font-size:12px;color:var(--text3)' }) : null]));
+      });
+      split.style.display = 'flex'; bar2.style.display = 'flex';
+      await loadGoogleMapsScript();
+      if (mine !== seq) return;
+      if (!hist.map) hist.map = new google.maps.Map(mapDiv, { center: data.points[0], zoom: 10, mapTypeId: 'hybrid', gestureHandling: 'greedy', streetViewControl: false, maxZoom: 21 });
+      if (hist.line) hist.line.setMap(null); hist.marks.forEach(function (m) { m.setMap(null); }); hist.marks = [];
+      var path = data.points.map(function (p) { return { lat: p.lat, lng: p.lng }; });
+      hist.line = new google.maps.Polyline({ path: path, map: hist.map, strokeColor: '#ff2d95', strokeWeight: 4, strokeOpacity: .95,
+        icons: [{ icon: { path: google.maps.SymbolPath.FORWARD_CLOSED_ARROW, scale: 2.5, strokeColor: '#fff' }, offset: '40px', repeat: '110px' }] });
+      var bnd = new google.maps.LatLngBounds(); path.forEach(function (p) { bnd.extend(p); }); hist.map.fitBounds(bnd, 50);
+      dot(path[0], '#16a34a', 8, null, 'Start ' + clock(data.points[0].t));
+      dot(path[path.length - 1], '#111827', 8, null, 'Last ' + clock(data.points[data.points.length - 1].t));
+      data.events.forEach(function (e) {
+        if (e.type === 'stop') dot({ lat: e.lat, lng: e.lng }, e.mins >= 60 ? '#b91c1c' : '#d97706', 11, String(e.n), 'Stop ' + e.n + ' · ' + dur(e.mins)).addListener('click', function () { focus(e); });
+      });
+      truckMark = dot(path[0], '#2563eb', 9, null, 'Truck');
+      slider.max = data.points.length - 1; at(0);
+    }
+    function move(n) { var d = new Date(day.value + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); var v = d.toISOString().slice(0, 10); if (v <= today()) { day.value = v; load(); } }
+    sel.onchange = load; day.onchange = load;
+    var body = h('div', { style: 'padding:12px' }, [
+      h('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;align-items:center' }, [sel, button('‹', function () { move(-1); }), day, button('›', function () { move(1); }), button('Show history', load, true)]),
+      out, cards, split, bar2]);
     hist.map = null;
     wrapPanel('History', body);
   }
