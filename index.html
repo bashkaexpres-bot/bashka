@@ -2386,6 +2386,8 @@ window.loadPod=async function(){
     const rd=j.scheduled_time||j.assigned_at||j.created_at,at=new Date(j.delivered_at||rd);
     podRows.push({id:'job-'+j.id,unsigned:true,job:j.job_number||'',customer:j.customer_name||'',pickup:j.pickup_address||'',drop:j.drop_address||'',route:(j.route_id&&podRoutes[j.route_id])||'No route',driver:(j.drivers&&j.drivers.full_name)||'',at,runDate:rd?new Date(rd):at,recipient:'',notes:'',location:'',pieces:'',condition:'',reference:'',shipper:'',consignee:'Capital',freight:'',weight:'',photos:[],sigs:[]});
   });
+  // runs named ABC are Cencora loads
+  podRows.forEach(x=>{if(!x.shipper&&/\bABC/i.test(x.customer+' '+x.route))x.shipper='Cencora';});
   podRows.sort((a,b)=>b.at-a.at);
   const sel=$('pod-route'),keep=sel.value;
   const names=[...new Set(podRows.map(x=>x.route))].sort((a,b)=>a.localeCompare(b));
