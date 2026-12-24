@@ -694,7 +694,7 @@ select.form-input{appearance:none}
               <div class="panel-title">Proof of Delivery Archive</div>
               <div style="display:flex;gap:8px;flex-wrap:wrap">
                 <button class="action-btn action-btn-sm" onclick="podExportCsv()">⬇ Spreadsheet (CSV)</button>
-                <button class="action-btn action-btn-sm" id="pod-zip-btn" onclick="podExportZip()">⬇ Photos (ZIP)</button>
+                <button class="action-btn action-btn-sm" id="pod-zip-btn" onclick="podExportZip()">⬇ All PODs (ZIP)</button>
               </div>
             </div>
             <div class="pod-filters">
@@ -2467,16 +2467,17 @@ window.podExportZip=async function(){
   if(!podFiltered.length){toast('Nothing to export','error');return;}
   const total=podFiltered.reduce((n,x)=>n+x.photos.length+x.sigs.length,0);
   if(!total){toast('No photos in this list','error');return;}
-  if(!confirm('Download '+total+' files from '+podFiltered.length+' deliveries as one ZIP? Large lists can take a few minutes. Keep this page open.'))return;
+  if(!confirm('Download '+podFiltered.length+' POD(s) with '+total+' photo and signature files as one ZIP? Large lists can take a few minutes. Keep this page open.'))return;
   const btn=$('pod-zip-btn');btn.disabled=true;
   try{
     btn.textContent='Preparing...';
     await podLoadJsZip();
-    const zip=new JSZip(),tasks=[],used=new Set();
+    const zip=new JSZip(),tasks=[],used=new Set(),pods=[];
     podFiltered.forEach(x=>{
       let folder=safeName(x.route,'No route')+'/'+ymd(x.at)+'_'+safeName(x.job,x.id.slice(0,8));
       if(used.has(folder))folder+='_'+x.id.slice(0,6);
       used.add(folder);
+      pods.push({x,name:folder+'/POD_'+safeName(x.job,x.id.slice(0,8))+'.pdf'});
       x.photos.forEach((p,i)=>tasks.push({path:p,name:folder+'/photo_'+(i+1)+'.jpg'}));
       x.sigs.forEach((p,i)=>tasks.push({path:p,name:folder+'/signature'+(x.sigs.length>1?'_'+(i+1):'')+'.png'}));
     });
@@ -2494,6 +2495,11 @@ window.podExportZip=async function(){
       }
     }
     await Promise.all([worker(),worker(),worker(),worker()]);
+    for(let i=0;i<pods.length;i++){
+      btn.textContent='PDF '+(i+1)+' / '+pods.length;
+      try{const doc=await bxPodPdf(pods[i].x,p=>podUrls[p]);zip.file(pods[i].name,doc.output('blob'));}
+      catch(e){failed.push(pods[i].name);}
+    }
     zip.file('deliveries.csv',podCsv());
     if(failed.length)zip.file('FAILED_FILES.txt',failed.join('\n'));
     btn.textContent='Zipping...';
@@ -2501,7 +2507,7 @@ window.podExportZip=async function(){
     podDownload(blob,'proof-of-delivery_'+podTag()+'.zip');
     toast(failed.length?('ZIP ready — '+failed.length+' file(s) failed, see FAILED_FILES.txt'):'ZIP downloaded',failed.length?'error':'success');
   }catch(e){toast('Export failed: '+(e.message||e),'error');}
-  btn.disabled=false;btn.textContent='⬇ Photos (ZIP)';
+  btn.disabled=false;btn.textContent='⬇ All PODs (ZIP)';
 };
 })();
 </script>
