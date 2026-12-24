@@ -68,7 +68,7 @@
       var b = document.getElementById('fv-tab-' + t[0]); if (!b) return;
       var on = t[0] === cur;
       b.style.borderBottomColor = on ? '#2563eb' : 'transparent';
-      b.style.color = on ? '#3b82f6' : '';
+      b.style.color = on ? '#3b82f6' : 'var(--text2)';
     });
   }
   function show(name) {
